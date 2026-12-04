@@ -3,3 +3,4 @@
 pub mod capture;
 pub mod emulation;
 pub mod keymap;
+pub mod pointer;

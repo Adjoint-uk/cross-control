@@ -78,6 +78,8 @@ uuid = { version = "1", features = ["v4", "serde"] }
 
 # Linux input
 evdev = { version = "0.13", features = ["tokio"] }
+# X11 pointer query/warp (pure Rust; already in the tree through arboard)
+x11rb = "0.13"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_System_LibraryLoader",

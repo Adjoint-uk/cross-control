@@ -11,7 +11,7 @@ authors.workspace = true
 
 [features]
 # Native Linux backend (evdev/uinput). Has no effect on other targets.
-linux = ["dep:evdev"]
+linux = ["dep:evdev", "dep:x11rb"]
 mock = []
 # Native Windows backend (low-level hooks/SendInput). No effect elsewhere.
 windows = ["dep:windows-sys"]
@@ -35,6 +35,7 @@ workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = { workspace = true, optional = true }
+x11rb = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, optional = true }
