@@ -81,5 +81,5 @@ None of these are likely. The decision is intended to be permanent for the v1.x 
 
 Two consequences above describe what QUIC makes possible, not what the code does today:
 
-- **0-RTT resume is not implemented.** The client does not keep session tickets or send early data, so every reconnect is a full handshake. Fast recovery after a drop is tracked in [#10](https://github.com/Adjoint-uk/cross-control/issues/10); plain reconnect comes first, 0-RTT only if the measured handshake cost justifies it. 0-RTT data is also replayable, so any use of it must be limited to messages that are safe to repeat.
+- **0-RTT resume is not implemented.** The client does not keep session tickets or send early data, so every reconnect is a full handshake. Fast recovery after a drop ([#10](https://github.com/Adjoint-uk/cross-control/issues/10)) uses keep-alives, a short idle timeout and plain reconnect; 0-RTT comes only if the measured handshake cost justifies it. 0-RTT data is also replayable, so any use of it must be limited to messages that are safe to repeat.
 - **Clipboard shares the control stream.** Input events have their own unidirectional stream, but clipboard messages travel on the control stream as `ControlMessage::Clipboard`, with a per-hand-off size cap. A separate clipboard stream is still the plan for large images.

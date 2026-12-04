@@ -15,13 +15,13 @@ Three releases are out (`0.1.0-alpha.1`, `0.2.0`, `0.3.0`). Linux is the main pl
 - **`cross-control-input`** (~4.6k LOC) — Linux (evdev/uinput), Windows (low-level hooks/`SendInput`), macOS (Quartz event tap/`CGEventPost`), headless `none`, and `mock`.
 - **`cross-control-daemon`** (~7.2k LOC) — handshake, edge crossing with multi-monitor and multi-hop adjacency, `EnterReject` tie-breaks, hotkey release, device mirroring, clipboard hand-off, trust store, redialer with backoff, local control socket.
 - **`cross-control-discovery`** (~0.8k LOC) — mDNS (fingerprint in TXT records), static peers, and an aggregator that dedupes by machine id.
-- **`cross-control-clipboard`** (~0.5k LOC) — text, HTML and PNG over `arboard` (X11 backend; on Wayland through XWayland), polled, with a per-hand-off size cap.
+- **`cross-control-clipboard`** (~0.5k LOC) — text, HTML and PNG over `arboard` (Wayland data-control, falling back to X11), polled, with a per-hand-off size cap.
 - **`cross-control-cli`** (~3k LOC) — `start`, `stop`, `status`, `doctor`, `identity`, `config check`, `pair`, `trust`, `service`, `generate-cert`; `--json` and stable exit codes throughout.
 - **`cross-control-certgen`** (125 LOC) — self-signed certificates and SHA-256 fingerprints.
 - **`cross-control-tui-test`** (~0.9k LOC) — TUI harness for watching a session by eye.
 - **Distribution** — install scripts, signed release archives for five targets, and (unreleased on `main`) Homebrew, Scoop, `.deb` and `.rpm`. Ansible role and PowerShell module for fleets.
 
-**Known gaps** going into 0.4.0: a peer that disappears holds captured input until QUIC's idle timeout ([#10](https://github.com/Adjoint-uk/cross-control/issues/10)); Linux edge crossing drifts from the real cursor ([#3](https://github.com/Adjoint-uk/cross-control/issues/3), see [ADR 0003](docs/adr/0003-linux-input-evdev-uinput.md)); no physical two-machine sign-off yet ([#1](https://github.com/Adjoint-uk/cross-control/issues/1)).
+**Known gaps** going into 0.4.0 (fast dead-peer detection and mDNS redial, [#10](https://github.com/Adjoint-uk/cross-control/issues/10), and native Wayland clipboard are in review): Linux edge crossing drifts from the real cursor ([#3](https://github.com/Adjoint-uk/cross-control/issues/3), see [ADR 0003](docs/adr/0003-linux-input-evdev-uinput.md)); no physical two-machine sign-off yet ([#1](https://github.com/Adjoint-uk/cross-control/issues/1)).
 
 ---
 
@@ -33,7 +33,7 @@ Two Linux laptops on the same LAN find each other automatically, pair on first c
 
 ### Phase 2 — "It's pleasant" → `0.4.0` / `0.5.0-beta`
 
-A developer can install it, follow `docs/setup-guide.md`, and use it as a daily driver between two Linux machines without paper cuts. Clipboard, multi-monitor, TOML layouts, a systemd user service and a `status` with peers and latency shipped in 0.2.0. What remains is reliability: fast recovery when a peer drops (plain reconnect first; 0-RTT resume only if measurements justify it), accurate Linux edge crossing, and native Wayland clipboard. 0.4.0 is the reliability release.
+A developer can install it, follow `docs/setup-guide.md`, and use it as a daily driver between two Linux machines without paper cuts. Clipboard, multi-monitor, TOML layouts, a systemd user service and a `status` with peers and latency shipped in 0.2.0. 0.4.0 is the reliability release: dead peers detected in seconds with input given back at once, mDNS peers redialled, native Wayland clipboard, and accurate Linux edge crossing. 0-RTT resume is deferred until measurements show the full handshake is too slow.
 
 ### Phase 3 — "It's portable" → `v0.9.0`
 

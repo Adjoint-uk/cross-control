@@ -38,7 +38,7 @@ Other projects' columns come from their own READMEs and
 - **Clipboard sharing** - text, HTML and images, offered to the other machine each time the cursor crosses. See [platform notes](#platform-notes) for Wayland.
 - **Edge switching** - move the cursor off a screen edge to control the machine on that side; multi-monitor desktops and chains of machines (`screen_adjacency`) are supported.
 - **Mutual authentication** - every peer proves it holds the key for a trusted certificate fingerprint; SSH-style pairing, no central authority, no way to turn verification off.
-- **Automatic reconnect** - a peer with a configured `address` is redialled after a drop, backing off to once a minute.
+- **Fast recovery** - a peer that sleeps or drops off the network is noticed within a few seconds and input comes back to the local machine; configured and mDNS-discovered peers are redialled automatically, backing off to once a minute.
 - **Release hotkey** - **Ctrl+Shift+Escape** always gives input back to the local machine.
 - **Scriptable** - every command takes `--json` and has documented exit codes; `doctor` checks a machine's setup.
 - **Permissive license** - MIT OR Apache-2.0. Use it anywhere.
@@ -46,7 +46,7 @@ Other projects' columns come from their own READMEs and
 ### Platform notes
 
 - **Linux:** the daemon tracks the cursor from raw evdev motion, so the crossing point can drift from where the pointer appears on screen when pointer acceleration is on ([#3](https://github.com/Adjoint-uk/cross-control/issues/3)). Set `screen_width`/`screen_height` (or `[[monitors]]`) to your real resolution.
-- **Wayland clipboard:** clipboard access goes through `arboard`'s X11 backend, so it relies on XWayland; a session without XWayland will not sync the clipboard.
+- **Wayland clipboard:** uses the Wayland data-control protocol where the compositor offers it (wlroots-based compositors, KDE), and falls back to X11 through XWayland where it doesn't. Tested on Sway; not yet on GNOME or KDE hardware.
 - **Windows and macOS:** previews, tested end to end on CI runners but not yet on physical machines.
 
 ## Requirements

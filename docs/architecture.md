@@ -47,7 +47,7 @@ See `docs/protocol.md` for the full protocol specification.
 
 | Platform | Capture | Emulation | Clipboard |
 |----------|---------|-----------|-----------|
-| Linux (X11 and Wayland) | evdev device grab | uinput virtual devices | arboard (X11; on Wayland through XWayland) |
+| Linux (X11 and Wayland) | evdev device grab | uinput virtual devices | arboard (Wayland data-control, falling back to X11/XWayland) |
 | Windows (preview) | low-level keyboard and mouse hooks (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`) | `SendInput` | arboard |
 | macOS (preview) | Quartz event tap | `CGEventPost` | arboard |
 | Any (`backend = "none"`) | none: headless, for CI and smoke tests | none | as above, or off |
@@ -77,10 +77,15 @@ A peer is accepted only if its certificate fingerprint is trusted for the name
 it announces, through `pair`, `trust add`, `known_peers` or a pinned
 `fingerprint` ([ADR 0002](adr/0002-tofu-pairing.md)).
 
-Peers with a configured `address` are dialled by a redialer that retries with
-backoff (up to once a minute) until a session exists, and again whenever it
-drops. Peers found by mDNS are dialled when discovery reports them. While this
-machine controls a peer, a failed send gives input back to the local machine.
+QUIC keep-alives (1 s) and a short idle timeout (4 s), plus a deadline on
+`Pong` replies, mean a peer that sleeps, crashes or drops off the network is
+noticed within a few seconds. The session is dropped and any grabbed input is
+given back to the local machine at once.
+
+A redialer retries peers with backoff (up to once a minute) until a session
+exists, and again whenever it drops. It covers peers with a configured
+`address` and peers found by mDNS, until discovery reports them gone. There is
+no 0-RTT resume: each reconnect is a full handshake.
 
 ## Local control
 

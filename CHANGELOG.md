@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
-- **The docs now match the code.** The README no longer claims 0-RTT reconnection (not implemented, [#10](https://github.com/Adjoint-uk/cross-control/issues/10)) or wlroots-specific Wayland support, and gives LAN Mouse's encryption correctly. `docs/architecture.md` lists the backends that exist (it listed Wayland backends that were never built), and `docs/protocol.md` is at protocol 0.3, with clipboard on the control stream.
+- **The docs now match the code.** The README no longer claims 0-RTT reconnection (not implemented; fast recovery uses keep-alives and plain reconnect) or compositor-specific Wayland input support, and gives LAN Mouse's encryption correctly. `docs/architecture.md` lists the backends that exist (it listed Wayland backends that were never built), and `docs/protocol.md` is at protocol 0.3, with clipboard on the control stream.
 - **5-minute first run** in [docs/setup-guide.md](docs/setup-guide.md), with expected output at each step. Its static-config example was invalid TOML (a repeated `[daemon]` table) and is fixed.
 - **ADR 0003** (Linux input through evdev/uinput) and **ADR 0004** (protocol freeze and version negotiation, proposed). DESIGN.md's audit is brought up to date.
 

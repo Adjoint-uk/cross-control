@@ -376,7 +376,7 @@ the other. If a machine was reinstalled, its fingerprint changed:
 ### Clipboard doesn't sync
 
 - `cross-control doctor` reports whether the clipboard is reachable. The daemon must run inside your graphical session (`DISPLAY` or `WAYLAND_DISPLAY` set); a lingering service started before login has no clipboard.
-- On Wayland, clipboard access goes through XWayland. A session without XWayland does not sync the clipboard.
+- On Wayland the clipboard uses the data-control protocol when the compositor offers it (wlroots-based compositors, KDE), and otherwise XWayland. A compositor with neither does not sync the clipboard.
 - Content larger than `[clipboard] max_size` (about 1 MiB by default) is not sent.
 
 ### High latency
