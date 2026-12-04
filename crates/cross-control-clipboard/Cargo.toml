@@ -11,7 +11,8 @@ authors.workspace = true
 
 [features]
 default = ["arboard"]
-# Real backend over arboard (X11, macOS, Windows, wlroots-based Wayland).
+# Real backend over arboard (X11, macOS, Windows, and Wayland compositors
+# with the data-control protocol: wlroots, KDE Plasma).
 # Pulls in `image` for PNG <-> raw RGBA conversion on the image path.
 arboard = ["dep:arboard", "dep:image"]
 # In-memory backend for tests and headless daemon runs.
