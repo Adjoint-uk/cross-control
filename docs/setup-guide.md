@@ -371,7 +371,8 @@ the other. If a machine was reinstalled, its fingerprint changed:
 - Ensure screen positions match: if machine A has machine B on the "Right", machine B should have machine A on the "Left"
 - Check that `screen_width` and `screen_height` in config match your actual display resolution
 - Move the cursor firmly to the screen edge
-- On Linux the daemon follows the cursor from raw mouse motion, before pointer acceleration, so its idea of the position can drift from the pointer on screen and crossings can happen early, late or at the wrong height ([#3](https://github.com/Adjoint-uk/cross-control/issues/3)). A flat pointer-acceleration profile should reduce the drift.
+- On Wayland the daemon can't read the pointer, so it follows raw mouse motion, before pointer acceleration, and crossings can happen early or late ([#3](https://github.com/Adjoint-uk/cross-control/issues/3)). A flat pointer-acceleration profile should reduce the drift. On X11 it reads the real pointer, but only if the daemon has `DISPLAY`: a service started before your session exports it falls back to the Wayland behaviour, so restart it after login (`systemctl --user restart cross-control`).
+- If the pointer lands somewhere odd after a crossing, check that `[[monitors]]` or `screen_width`/`screen_height` match your real layout; the log warns when the pointer is outside the configured desktop.
 
 ### Clipboard doesn't sync
 

@@ -45,7 +45,7 @@ Other projects' columns come from their own READMEs and
 
 ### Platform notes
 
-- **Linux:** the daemon tracks the cursor from raw evdev motion, so the crossing point can drift from where the pointer appears on screen when pointer acceleration is on ([#3](https://github.com/Adjoint-uk/cross-control/issues/3)). Set `screen_width`/`screen_height` (or `[[monitors]]`) to your real resolution.
+- **Linux:** on X11 the daemon reads the real pointer, so crossings happen exactly at the edge. On Wayland it can't read the pointer, so it tracks raw mouse motion (before acceleration) and can cross a little early or late; it does move the pointer to the right place on each crossing. A service that starts before `DISPLAY` is set behaves like Wayland. Not yet checked on physical hardware ([#3](https://github.com/Adjoint-uk/cross-control/issues/3)). Set `screen_width`/`screen_height` (or `[[monitors]]`) to your real resolution.
 - **Wayland clipboard:** uses the Wayland data-control protocol where the compositor offers it (wlroots-based compositors, KDE), and falls back to X11 through XWayland where it doesn't. Tested on Sway; not yet on GNOME or KDE hardware.
 - **Windows and macOS:** previews, tested end to end on CI runners but not yet on physical machines.
 

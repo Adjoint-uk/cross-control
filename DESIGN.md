@@ -21,7 +21,7 @@ Three releases are out (`0.1.0-alpha.1`, `0.2.0`, `0.3.0`). Linux is the main pl
 - **`cross-control-tui-test`** (~0.9k LOC) — TUI harness for watching a session by eye.
 - **Distribution** — install scripts, signed release archives for five targets, and (unreleased on `main`) Homebrew, Scoop, `.deb` and `.rpm`. Ansible role and PowerShell module for fleets.
 
-**Known gaps** going into 0.4.0 (fast dead-peer detection and mDNS redial, [#10](https://github.com/Adjoint-uk/cross-control/issues/10), and native Wayland clipboard are in review): Linux edge crossing drifts from the real cursor ([#3](https://github.com/Adjoint-uk/cross-control/issues/3), see [ADR 0003](docs/adr/0003-linux-input-evdev-uinput.md)); no physical two-machine sign-off yet ([#1](https://github.com/Adjoint-uk/cross-control/issues/1)).
+**Known gaps** going into 0.4.0: fast dead-peer detection and mDNS redial ([#10](https://github.com/Adjoint-uk/cross-control/issues/10)), native Wayland clipboard, and Linux cursor sync ([#3](https://github.com/Adjoint-uk/cross-control/issues/3)) are in review. After them, Linux edge detection on Wayland still uses raw deltas (see [ADR 0003](docs/adr/0003-linux-input-evdev-uinput.md)), and there is no physical two-machine sign-off yet ([#1](https://github.com/Adjoint-uk/cross-control/issues/1)).
 
 ---
 

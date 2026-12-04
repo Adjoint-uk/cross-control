@@ -64,10 +64,16 @@ Edge crossing needs to know where the cursor is.
 
 - **Windows and macOS** report the real cursor position (`MouseMoveAbsolute`),
   so crossings happen exactly at the edge.
-- **Linux** has no compositor-independent way to read the pointer position, so
-  the daemon keeps a virtual cursor and moves it by raw evdev deltas. Those
-  deltas are before pointer acceleration, so the virtual cursor can drift from
-  the one on screen ([#3](https://github.com/Adjoint-uk/cross-control/issues/3)).
+- **Linux** keeps a virtual cursor and keeps it in step with the real pointer
+  where it can (`InputEmulation::pointer_position` / `warp_pointer`):
+  - **X11:** the daemon reads the real pointer (`QueryPointer`) on every move,
+    so acceleration is accounted for, and warps it (`WarpPointer`) on entry,
+    return and hotkey release.
+  - **Wayland, or no X server:** the pointer can't be read, so edge detection
+    sums raw evdev deltas, which are before acceleration and can drift. The
+    pointer is still warped on each crossing through a uinput absolute device.
+  - A real pointer outside the configured desktop means the layout doesn't
+    match the display; it is ignored (with a warning) in favour of deltas.
   Screen size comes from `daemon.screen_width`/`screen_height` or `[[monitors]]`.
 
 ## Trust and connection lifecycle
