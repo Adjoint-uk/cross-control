@@ -53,10 +53,11 @@ pub fn server_config(cert_pem: &str, key_pem: &str) -> Result<quinn::ServerConfi
 fn quic_server_config(
     tls_config: rustls::ServerConfig,
 ) -> Result<quinn::ServerConfig, ProtocolError> {
-    let config = quinn::ServerConfig::with_crypto(Arc::new(
+    let mut config = quinn::ServerConfig::with_crypto(Arc::new(
         quinn::crypto::rustls::QuicServerConfig::try_from(tls_config)
             .map_err(|e| ProtocolError::Tls(e.to_string()))?,
     ));
+    config.transport_config(crate::transport::transport_config());
     debug!("built server TLS config");
     Ok(config)
 }
@@ -92,10 +93,11 @@ pub fn client_config_pinned(
 fn quic_client_config(
     tls_config: rustls::ClientConfig,
 ) -> Result<quinn::ClientConfig, ProtocolError> {
-    let config = quinn::ClientConfig::new(Arc::new(
+    let mut config = quinn::ClientConfig::new(Arc::new(
         quinn::crypto::rustls::QuicClientConfig::try_from(tls_config)
             .map_err(|e| ProtocolError::Tls(e.to_string()))?,
     ));
+    config.transport_config(crate::transport::transport_config());
     debug!("built pinned client TLS config");
     Ok(config)
 }

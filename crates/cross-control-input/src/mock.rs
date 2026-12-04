@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use cross_control_types::{
-    Barrier, BarrierId, CapturedEvent, DeviceInfo, InputEvent, VirtualDeviceId,
+    Barrier, BarrierId, CapturedEvent, DeviceInfo, InputEvent, ScreenGeometry, VirtualDeviceId,
 };
 use tokio::sync::mpsc;
 
@@ -131,6 +131,13 @@ struct MockEmulationState {
     injected: Vec<InjectedEvent>,
     next_id: u32,
     shutdown: bool,
+    /// The simulated system pointer. `None` means the backend cannot read
+    /// it, like a backend without pointer support.
+    pointer: Option<(i32, i32)>,
+    /// Every `warp_pointer` call, in order.
+    warps: Vec<(i32, i32)>,
+    /// The desktop given to `set_desktop`.
+    desktop: Option<ScreenGeometry>,
 }
 
 /// Mock input emulation backend for testing.
@@ -183,6 +190,29 @@ impl MockEmulationHandle {
     pub fn is_shutdown(&self) -> bool {
         self.state.lock().unwrap().shutdown
     }
+
+    /// Simulate the system pointer: `Some` makes `pointer_position` report
+    /// it (as a backend that can read the real pointer would), `None` makes
+    /// the backend report nothing. Tests move it to mimic pointer
+    /// acceleration the daemon cannot see in raw deltas.
+    pub fn set_pointer(&self, pointer: Option<(i32, i32)>) {
+        self.state.lock().unwrap().pointer = pointer;
+    }
+
+    /// The simulated system pointer.
+    pub fn pointer(&self) -> Option<(i32, i32)> {
+        self.state.lock().unwrap().pointer
+    }
+
+    /// Every position the daemon warped the pointer to, in order.
+    pub fn warps(&self) -> Vec<(i32, i32)> {
+        self.state.lock().unwrap().warps.clone()
+    }
+
+    /// The desktop the daemon reported with `set_desktop`.
+    pub fn desktop(&self) -> Option<ScreenGeometry> {
+        self.state.lock().unwrap().desktop.clone()
+    }
 }
 
 #[async_trait]
@@ -215,5 +245,25 @@ impl InputEmulation for MockEmulation {
         let mut state = self.state.lock().unwrap();
         state.shutdown = true;
         Ok(())
+    }
+
+    async fn set_desktop(&mut self, desktop: ScreenGeometry) -> Result<(), InputError> {
+        self.state.lock().unwrap().desktop = Some(desktop);
+        Ok(())
+    }
+
+    async fn pointer_position(&mut self) -> Option<(i32, i32)> {
+        self.state.lock().unwrap().pointer
+    }
+
+    /// Records the warp and, when the simulated pointer is readable, moves
+    /// it, as a real warp would.
+    async fn warp_pointer(&mut self, x: i32, y: i32) -> Result<bool, InputError> {
+        let mut state = self.state.lock().unwrap();
+        state.warps.push((x, y));
+        if state.pointer.is_some() {
+            state.pointer = Some((x, y));
+        }
+        Ok(true)
     }
 }

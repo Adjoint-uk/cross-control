@@ -1,9 +1,14 @@
 //! `arboard`-based clipboard backend.
 //!
-//! Covers X11, macOS, Windows, and wlroots-based Wayland compositors (Sway,
-//! Hyprland, river). GNOME and KDE on Wayland use a different protocol and
-//! will fall back to "format unavailable" — `wl-clipboard-rs` is the planned
-//! follow-up for those compositors.
+//! Covers X11, macOS, Windows, and Wayland. On Wayland, `arboard`'s
+//! `wayland-data-control` feature talks to the compositor directly through
+//! the data-control protocol (`ext-data-control-v1` or the older
+//! `zwlr-data-control-v1`), which wlroots compositors (Sway, Hyprland, river)
+//! and KDE Plasma implement. This needs no window or keyboard focus, so a
+//! background daemon can read and write the clipboard. When `WAYLAND_DISPLAY`
+//! is set but the compositor lacks data-control, `arboard` falls back to X11
+//! through `XWayland` if `DISPLAY` is set, and fails with `Unavailable`
+//! otherwise.
 //!
 //! Watch is polled. `arboard` exposes no native change-notification API, so
 //! we read the clipboard at a configurable interval and emit whenever the

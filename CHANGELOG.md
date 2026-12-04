@@ -14,7 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Scoop** (Windows): `scoop bucket add cross-control https://github.com/Adjoint-uk/cross-control`, then `scoop install cross-control`.
   - **`.deb` and `.rpm` packages** for x86_64 and ARM64 on every release. They install the binary, a udev rule giving the `input` group `/dev/uinput`, and boot-time loading of `uinput`, so only joining the `input` group is left to do by hand.
   - The release workflow builds the packages and installs and removes each one (Ubuntu, and Fedora in a container). Before publishing, it installs from the Homebrew formula and the Scoop manifest. After publishing, it opens a pull request that points them at the new release.
+- **Clipboard sharing on Wayland.** The clipboard backend now uses the Wayland data-control protocol, so clipboard sync works in a pure Wayland session on wlroots compositors (Sway, Hyprland, river) and KDE Plasma, with no XWayland needed. Before, the backend only spoke X11, so it worked through XWayland or not at all. Compositors without data-control still fall back to XWayland when it is running.
 - **`service install` survives package upgrades.** Installed by Homebrew or Scoop, the service now runs the package manager's stable path to the current version, not the versioned one an upgrade removes.
+
+### Fixed
+
+- **Linux: edge crossings follow the real pointer.** The daemon tracked its cursor from raw evdev deltas, which miss pointer acceleration, so crossings drifted from where the pointer was on screen. On X11 it now reads the real pointer on every move (on both the controlling and the controlled machine) and warps it to where the cursor lands when control arrives or comes back. On Wayland, where the pointer cannot be read, the warp goes through a uinput absolute pointer, so the pointer at least enters where the crossing happened. A pointer outside the configured `[[monitors]]` layout is ignored with a warning, falling back to relative motion.
+- **Input no longer stays captured when the other machine vanishes ([#10]).** Connections now send a QUIC keep-alive every second and close after 4 s without hearing from the peer (was quinn's 30 s default, with no keep-alive). A peer whose connection stays up but that stops answering pings is dropped after 6 s. On loss the controlling machine ungrabs its keyboard and mouse at once, and the controlled machine releases any keys it was holding.
+- **Peers found by mDNS reconnect on their own.** Like configured peers, they are now redialed with backoff after a dropped connection, until discovery reports them gone.
 
 ### Documentation
 
@@ -277,6 +284,7 @@ The first release with ready-built downloads, for Linux (x86_64, aarch64) and Wi
 - **`loopback` example.** `cargo run -p cross-control-daemon --example loopback` runs two daemons in one process on `127.0.0.1` and drives a full session — QUIC handshake, device announce, edge-based cursor crossing, and input forwarding — with no second machine, no root, and no display server. It asserts the forwarded keypress lands on the receiving daemon and narrates each step. Built with `--features linux -- --real`, the receiver injects into a real uinput device so the cursor visibly moves. This makes everything *between* the two physical ends reproducible on one box; only real evdev capture and a live compositor remain for hardware bring-up.
 - **systemd user service, fixed up ([#11]).** `systemd/cross-control.service` is now a correct, documented user unit: dropped the `network-online.target` ordering (unavailable in the user manager; the daemon reconnects on its own), added install/prerequisite comments, and reconciled the copy `install.sh` generates so the two no longer diverge. README gains a "Run as a service" section covering enable, logs, lingering, and the `input`/`uinput` prerequisites.
 
+[#10]: https://github.com/Adjoint-uk/cross-control/issues/10
 [#11]: https://github.com/Adjoint-uk/cross-control/issues/11
 
 ### Added — Phase 2 opener: clipboard text sync

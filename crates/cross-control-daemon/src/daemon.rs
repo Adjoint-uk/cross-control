@@ -30,6 +30,13 @@ use crate::trust::{TrustError, TrustStore};
 /// snapshot file the CLI reads.
 const STATUS_INTERVAL: Duration = Duration::from_secs(2);
 
+/// A peer we have heard nothing from (not even a `Pong`) for this long is
+/// dropped, even if its QUIC connection is still up: its daemon has stopped
+/// answering. Three missed pings. A peer that vanishes from the network is
+/// caught sooner, by the transport's idle timeout
+/// ([`cross_control_protocol::transport::IDLE_TIMEOUT`]).
+const PEER_SILENCE_TIMEOUT: Duration = Duration::from_secs(6);
+
 /// How long to wait for `EnterAck` before abandoning a hand-off.
 const ENTER_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -214,9 +221,14 @@ pub struct Daemon {
     local_devices: Vec<DeviceInfo>,
     event_tx: mpsc::Sender<DaemonEvent>,
     event_rx: mpsc::Receiver<DaemonEvent>,
-    /// Virtual cursor position for barrier detection.
+    /// Virtual cursor position for barrier detection. Kept in step with the
+    /// real pointer when the emulation backend can read or move it (see
+    /// [`Daemon::sync_cursor_from_pointer`] and [`Daemon::warp_pointer_to_cursor`]).
     cursor_x: i32,
     cursor_y: i32,
+    /// Set once we have warned that the real pointer lies outside the
+    /// configured desktop (so its position is ignored).
+    pointer_outside_warned: bool,
     /// Which peer we are currently controlling, if any.
     controlling: Option<MachineId>,
     /// Which peer is currently controlling us, if any.
@@ -352,6 +364,7 @@ impl Daemon {
         Self {
             cursor_x,
             cursor_y,
+            pointer_outside_warned: false,
             config,
             machine_id,
             layout,
@@ -428,6 +441,12 @@ impl Daemon {
         let capture_tx = self.event_tx.clone();
         let (input_tx, mut input_rx) = mpsc::channel::<CapturedEvent>(1024);
         self.capture.start(input_tx).await?;
+        // After capture has enumerated its devices, so a virtual device the
+        // backend creates for warping is not captured.
+        if let Err(e) = self.emulation.set_desktop(self.screen.clone()).await {
+            warn!(error = %e, "pointer sync unavailable; edge crossings use relative motion only");
+        }
+        self.sync_cursor_from_pointer().await;
 
         // Forward captured input to daemon events
         let capture_event_tx = capture_tx.clone();
@@ -503,25 +522,25 @@ impl Daemon {
                 Some((sc.name.clone(), addr, sc.fingerprint.clone()))
             })
             .collect();
-        // Configured addresses are dialed by the redialer, which retries with
-        // backoff until a session exists and again whenever it drops.
-        if !static_entries.is_empty() {
-            let peers = static_entries
-                .into_iter()
-                .map(|(name, address, fingerprint)| Peer {
-                    machine_id: MachineId::new(),
-                    name,
-                    address,
-                    fingerprint,
-                })
-                .collect();
-            spawn_redialer(
-                peers,
-                self.transport.clone(),
-                self.handshake_ctx(),
-                Arc::clone(&self.dialed_addrs),
-            );
-        }
+        // Configured addresses and peers found by discovery are dialed by
+        // the redialer, which retries with backoff until a session exists
+        // and again whenever it drops (so a peer that went away is
+        // reconnected as soon as it is reachable again).
+        let peers = static_entries
+            .into_iter()
+            .map(|(name, address, fingerprint)| Peer {
+                machine_id: MachineId::new(),
+                name,
+                address,
+                fingerprint,
+            })
+            .collect();
+        let redial_tx = spawn_redialer(
+            peers,
+            self.transport.clone(),
+            self.handshake_ctx(),
+            Arc::clone(&self.dialed_addrs),
+        );
 
         // mDNS backend — gated on the daemon.discovery config flag so a user
         // can disable multicast for networks where it's blocked or undesired.
@@ -550,30 +569,20 @@ impl Daemon {
             }
             match aggregator.browse().await {
                 Ok(mut rx) => {
-                    let transport = self.transport.clone();
-                    let ctx = self.handshake_ctx();
-                    let dialed = Arc::clone(&self.dialed_addrs);
                     tokio::spawn(async move {
                         while let Some(event) = rx.recv().await {
-                            match event {
+                            let update = match event {
                                 DiscoveryEvent::PeerFound(peer) => {
-                                    if !claim_dial(&dialed, peer.address) {
-                                        debug!(
-                                            address = %peer.address,
-                                            "skipping duplicate dial"
-                                        );
-                                        continue;
-                                    }
-                                    spawn_outbound_handshake(
-                                        transport.clone(),
-                                        peer,
-                                        ctx.clone(),
-                                        Arc::clone(&dialed),
-                                    );
+                                    debug!(peer = %peer.name, address = %peer.address, "discovery: peer found");
+                                    RedialUpdate::Found(peer)
                                 }
                                 DiscoveryEvent::PeerLost(id) => {
                                     debug!(peer = %id, "discovery: peer lost");
+                                    RedialUpdate::Lost(id)
                                 }
+                            };
+                            if redial_tx.send(update).is_err() {
+                                break;
                             }
                         }
                     });
@@ -632,7 +641,14 @@ impl Daemon {
                 }
                 _ = ping_interval.tick() => {
                     self.expire_pending_enter();
-                    self.send_pings();
+                    let dead = self.send_pings();
+                    if !dead.is_empty() {
+                        for peer_id in dead {
+                            self.handle_peer_disconnected(peer_id).await;
+                        }
+                        self.broadcast_status();
+                        self.update_snapshot();
+                    }
                 }
             }
         }
@@ -643,23 +659,36 @@ impl Daemon {
     /// Send a liveness ping to every peer and record the send time so the
     /// round-trip time can be computed when the `Pong` returns. Refreshes the
     /// status snapshot afterward.
-    fn send_pings(&mut self) {
+    ///
+    /// Returns the peers that have stopped responding. Their connections are
+    /// already closed; the caller drops their sessions straight away, so
+    /// grabbed input is given back without waiting for the reader tasks.
+    #[must_use]
+    fn send_pings(&mut self) -> Vec<MachineId> {
         let seq = self.next_ping_seq;
         self.next_ping_seq = self.next_ping_seq.wrapping_add(1);
+        let mut dead = Vec::new();
         for session in self.sessions.values_mut() {
+            if session.silent_for() > PEER_SILENCE_TIMEOUT {
+                warn!(peer = %session.name, "peer stopped answering pings; disconnecting");
+                session.connection.close_with_reason("not responding");
+                dead.push(session.machine_id);
+                continue;
+            }
             match session.control_tx.send(&ControlMessage::Ping { seq }) {
                 Ok(()) => session.record_ping_sent(seq),
                 Err(cross_control_protocol::ProtocolError::Backpressure) => {
                     // Its control queue has been full for a whole ping
-                    // interval: the peer is not reading. Close; the control
-                    // reader then reports the disconnect.
+                    // interval: the peer is not reading.
                     warn!(peer = %session.name, "peer is not reading; disconnecting");
                     session.connection.close_with_reason("not responding");
+                    dead.push(session.machine_id);
                 }
                 Err(e) => debug!(peer = %session.name, error = %e, "ping failed"),
             }
         }
         self.update_snapshot();
+        dead
     }
 
     /// Rebuild the shared status snapshot from current sessions and focus.
@@ -703,6 +732,7 @@ impl Daemon {
                 msg,
             } => {
                 if self.is_current(machine_id, conn_id) {
+                    self.mark_heard(machine_id);
                     self.handle_peer_control(machine_id, msg).await;
                 }
             }
@@ -712,6 +742,7 @@ impl Daemon {
                 msg,
             } => {
                 if self.is_current(machine_id, conn_id) {
+                    self.mark_heard(machine_id);
                     self.handle_peer_input(machine_id, msg).await;
                 }
             }
@@ -758,6 +789,12 @@ impl Daemon {
             cursor_x: self.cursor_x,
             cursor_y: self.cursor_y,
         });
+    }
+
+    fn mark_heard(&mut self, machine_id: MachineId) {
+        if let Some(session) = self.sessions.get_mut(&machine_id) {
+            session.mark_heard();
+        }
     }
 
     /// Whether `conn_id` is the live connection to `machine_id`.
@@ -954,11 +991,12 @@ impl Daemon {
             return;
         }
 
-        // Track the virtual cursor for barrier detection: relative motion
-        // (evdev), or the real cursor's absolute position (Windows).
+        // Track the virtual cursor for barrier detection: the real pointer
+        // when the backend can read it, else relative motion (evdev), or the
+        // real cursor's absolute position (Windows).
         let moved = match &captured.event {
             InputEvent::MouseMove { dx, dy } => {
-                self.move_cursor(*dx, *dy);
+                self.track_local_motion(*dx, *dy).await;
                 true
             }
             InputEvent::MouseMoveAbsolute { x, y } => {
@@ -971,6 +1009,67 @@ impl Daemon {
             if let Some((peer_id, edge, position)) = self.check_barrier_crossing() {
                 self.initiate_control(peer_id, edge, position, false).await;
             }
+        }
+    }
+
+    /// Follow a local relative move.
+    ///
+    /// Raw evdev deltas lack the pointer acceleration the window system
+    /// applies, so summing them drifts from the real pointer. When the real
+    /// pointer can be read, take it as is: the window system reads the same
+    /// device, so it has applied this move or is about to, and adding the
+    /// delta could count it twice and cross before the pointer reaches the
+    /// edge. Reading it a move late at worst means one more nudge against
+    /// the edge. Otherwise fall back to the deltas.
+    async fn track_local_motion(&mut self, dx: i32, dy: i32) {
+        if !self.sync_cursor_from_pointer().await {
+            self.move_cursor(dx, dy);
+        }
+    }
+
+    /// Follow a relative move from the controlling peer, before injecting
+    /// it: start from where the real pointer is (it includes the local
+    /// acceleration of earlier injected moves), then add this move, which
+    /// has not been injected yet.
+    async fn track_injected_motion(&mut self, dx: i32, dy: i32) {
+        self.sync_cursor_from_pointer().await;
+        self.move_cursor(dx, dy);
+    }
+
+    /// Set the virtual cursor to the real pointer, if the backend can read
+    /// it and it lies on our desktop. Returns whether it did.
+    async fn sync_cursor_from_pointer(&mut self) -> bool {
+        let Some((x, y)) = self.emulation.pointer_position().await else {
+            return false;
+        };
+        if clamp_point(&self.screen, x, y) != (x, y) {
+            // The configured layout does not match the display; trusting the
+            // pointer would park the cursor on an edge. Keep dead reckoning.
+            if !self.pointer_outside_warned {
+                self.pointer_outside_warned = true;
+                warn!(
+                    x,
+                    y,
+                    desktop = ?self.screen,
+                    "the real pointer is outside the configured desktop; check [[monitors]] / screen_width / screen_height. Using relative motion for edge detection"
+                );
+            }
+            return false;
+        }
+        (self.cursor_x, self.cursor_y) = (x, y);
+        true
+    }
+
+    /// Move the real pointer to the virtual cursor, after the cursor was
+    /// placed rather than moved (a crossing landed on an edge, or control
+    /// came back home). Without this the real pointer stays where it was
+    /// and the next crossing happens somewhere the user cannot see.
+    async fn warp_pointer_to_cursor(&mut self) {
+        let (x, y) = (self.cursor_x, self.cursor_y);
+        match self.emulation.warp_pointer(x, y).await {
+            Ok(true) => debug!(x, y, "warped pointer"),
+            Ok(false) => {}
+            Err(e) => debug!(error = %e, "failed to warp pointer"),
         }
     }
 
@@ -1158,6 +1257,7 @@ impl Daemon {
             }
             let _ = self.capture.release().await;
             self.center_cursor();
+            self.warp_pointer_to_cursor().await;
         }
     }
 
@@ -1174,6 +1274,7 @@ impl Daemon {
             }
             let _ = self.capture.release().await;
             self.center_cursor();
+            self.warp_pointer_to_cursor().await;
         }
     }
 
@@ -1237,7 +1338,8 @@ impl Daemon {
                 position,
                 exit_edges,
             } => {
-                self.handle_enter(machine_id, edge, position, exit_edges);
+                self.handle_enter(machine_id, edge, position, exit_edges)
+                    .await;
             }
             ControlMessage::EnterAck => {
                 let pending = self.pending_enter.map(|(id, _)| id);
@@ -1455,7 +1557,7 @@ impl Daemon {
     /// and the other side yields, so exactly one direction wins. Anything else
     /// is answered with `EnterReject` so the sender does not wait for an ack
     /// that will never come.
-    fn handle_enter(
+    async fn handle_enter(
         &mut self,
         machine_id: MachineId,
         edge: ScreenEdge,
@@ -1501,6 +1603,7 @@ impl Daemon {
         let entry_edge = edge.opposite();
         self.entry_edge = Some(entry_edge);
         self.place_at_edge(entry_edge, position, source_len);
+        self.warp_pointer_to_cursor().await;
         // The initiator opened a uni stream before sending Enter, but QUIC may
         // not have delivered the stream frame yet: accept it asynchronously.
         self.spawn_accept_input_stream(machine_id);
@@ -1559,10 +1662,12 @@ impl Daemon {
             if self.pending_enter.is_none() {
                 // The hop could not start: bring the cursor home instead.
                 self.place_at_edge(edge.opposite(), position, edge_len(&self.screen, edge));
+                self.warp_pointer_to_cursor().await;
             }
         } else {
             // The cursor comes back to us on the edge facing the peer.
             self.place_at_edge(edge.opposite(), position, source_len);
+            self.warp_pointer_to_cursor().await;
         }
     }
 
@@ -1574,7 +1679,7 @@ impl Daemon {
 
         for event in &msg.events {
             if let InputEvent::MouseMove { dx, dy } = event {
-                self.move_cursor(*dx, *dy);
+                self.track_injected_motion(*dx, *dy).await;
             }
         }
 
@@ -1623,6 +1728,7 @@ impl Daemon {
             self.controlling = None;
             let _ = self.capture.release().await;
             self.center_cursor();
+            self.warp_pointer_to_cursor().await;
         }
         if self.pending_enter.map(|(id, _)| id) == Some(machine_id) {
             self.pending_enter = None;
@@ -1819,15 +1925,74 @@ fn spawn_outbound_handshake(
     })
 }
 
-/// A configured peer the redialer looks after.
+/// A change to the set of peers the redialer looks after, from discovery.
+#[derive(Debug)]
+enum RedialUpdate {
+    /// Discovery found a peer (or found it again, perhaps at a new address).
+    Found(Peer),
+    /// Discovery says the peer has gone; stop dialing it.
+    Lost(MachineId),
+}
+
+/// A peer the redialer looks after.
 struct RedialEntry {
     peer: Peer,
+    /// Configured in the config file: kept for the daemon's lifetime.
+    /// Otherwise found by discovery, and dropped when discovery loses it.
+    configured: bool,
     next_attempt: Instant,
     delay: Duration,
     attempt: Option<tokio::task::JoinHandle<bool>>,
 }
 
-/// Keep dialing configured peers: right away, then whenever there is no
+impl RedialEntry {
+    fn new(peer: Peer, configured: bool, now: Instant) -> Self {
+        Self {
+            peer,
+            configured,
+            next_attempt: now,
+            delay: REDIAL_MIN,
+            attempt: None,
+        }
+    }
+}
+
+/// The peers the redialer dials, keyed loosely: configured peers carry
+/// placeholder machine ids, so an address already covered is not added twice.
+#[derive(Default)]
+struct RedialSet {
+    entries: Vec<RedialEntry>,
+}
+
+impl RedialSet {
+    fn apply(&mut self, update: RedialUpdate, now: Instant) {
+        match update {
+            RedialUpdate::Found(peer) => {
+                if let Some(entry) = self
+                    .entries
+                    .iter_mut()
+                    .find(|e| !e.configured && e.peer.machine_id == peer.machine_id)
+                {
+                    if entry.peer.address != peer.address {
+                        // It moved: dial the new address right away.
+                        entry.next_attempt = now;
+                        entry.delay = REDIAL_MIN;
+                    }
+                    entry.peer = peer;
+                } else if !self.entries.iter().any(|e| e.peer.address == peer.address) {
+                    self.entries.push(RedialEntry::new(peer, false, now));
+                }
+            }
+            RedialUpdate::Lost(id) => {
+                self.entries
+                    .retain(|e| e.configured || e.peer.machine_id != id);
+            }
+        }
+    }
+}
+
+/// Keep dialing known peers (configured ones, and those discovery reports
+/// through the returned sender): right away, then whenever there is no
 /// session with them, backing off exponentially while attempts fail. A
 /// session that drops releases its dial slot, so it is redialed after
 /// [`REDIAL_MIN`]. Stops when the daemon's event loop is gone.
@@ -1836,23 +2001,24 @@ fn spawn_redialer(
     transport: QuicTransport,
     ctx: HandshakeCtx,
     dialed: Arc<Mutex<HashSet<SocketAddr>>>,
-) {
+) -> mpsc::UnboundedSender<RedialUpdate> {
+    let (update_tx, mut update_rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         let now = Instant::now();
-        let mut entries: Vec<RedialEntry> = peers
-            .into_iter()
-            .map(|peer| RedialEntry {
-                peer,
-                next_attempt: now,
-                delay: REDIAL_MIN,
-                attempt: None,
-            })
-            .collect();
+        let mut set = RedialSet {
+            entries: peers
+                .into_iter()
+                .map(|peer| RedialEntry::new(peer, true, now))
+                .collect(),
+        };
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         while !ctx.event_tx.is_closed() {
             tick.tick().await;
             let now = Instant::now();
-            for entry in &mut entries {
+            while let Ok(update) = update_rx.try_recv() {
+                set.apply(update, now);
+            }
+            for entry in &mut set.entries {
                 if entry.attempt.as_ref().is_some_and(|a| !a.is_finished()) {
                     continue;
                 }
@@ -1882,6 +2048,7 @@ fn spawn_redialer(
             }
         }
     });
+    update_tx
 }
 
 fn handshake_timed_out() -> DaemonError {
@@ -1979,6 +2146,50 @@ mod tests {
             assert!(keep_new_connection(a, b, b, b));
             assert!(keep_new_connection(a, b, a, a));
         }
+    }
+
+    fn discovered(id: MachineId, port: u16) -> Peer {
+        Peer {
+            machine_id: id,
+            name: format!("peer-{port}"),
+            address: SocketAddr::from(([192, 168, 1, 10], port)),
+            fingerprint: None,
+        }
+    }
+
+    #[test]
+    fn redial_set_tracks_discovered_peers() {
+        let now = Instant::now();
+        let configured = discovered(MachineId::new(), 4000);
+        let mut set = RedialSet {
+            entries: vec![RedialEntry::new(configured.clone(), true, now)],
+        };
+
+        // A newly discovered peer is added; finding it again does not
+        // duplicate it.
+        let id = MachineId::new();
+        set.apply(RedialUpdate::Found(discovered(id, 5000)), now);
+        set.apply(RedialUpdate::Found(discovered(id, 5000)), now);
+        assert_eq!(set.entries.len(), 2);
+
+        // A discovered peer at a configured address is already covered.
+        set.apply(RedialUpdate::Found(discovered(MachineId::new(), 4000)), now);
+        assert_eq!(set.entries.len(), 2);
+
+        // It moved: the entry follows it and dials the new address now.
+        let later = now + Duration::from_secs(30);
+        set.entries[1].next_attempt = later + REDIAL_MAX;
+        set.entries[1].delay = REDIAL_MAX;
+        set.apply(RedialUpdate::Found(discovered(id, 5001)), later);
+        assert_eq!(set.entries[1].peer.address.port(), 5001);
+        assert_eq!(set.entries[1].next_attempt, later);
+        assert_eq!(set.entries[1].delay, REDIAL_MIN);
+
+        // Lost: discovered peers go, configured ones stay.
+        set.apply(RedialUpdate::Lost(id), later);
+        set.apply(RedialUpdate::Lost(configured.machine_id), later);
+        assert_eq!(set.entries.len(), 1);
+        assert!(set.entries[0].configured);
     }
 
     #[test]
