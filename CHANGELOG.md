@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Input no longer stays captured when the other machine vanishes ([#10]).** Connections now send a QUIC keep-alive every second and close after 4 s without hearing from the peer (was quinn's 30 s default, with no keep-alive). A peer whose connection stays up but that stops answering pings is dropped after 6 s. On loss the controlling machine ungrabs its keyboard and mouse at once, and the controlled machine releases any keys it was holding.
 - **Peers found by mDNS reconnect on their own.** Like configured peers, they are now redialed with backoff after a dropped connection, until discovery reports them gone.
 
+### Documentation
+
+- **The docs now match the code.** The README no longer claims 0-RTT reconnection (not implemented; fast recovery uses keep-alives and plain reconnect) or compositor-specific Wayland input support, and gives LAN Mouse's encryption correctly. `docs/architecture.md` lists the backends that exist (it listed Wayland backends that were never built), and `docs/protocol.md` is at protocol 0.3, with clipboard on the control stream.
+- **5-minute first run** in [docs/setup-guide.md](docs/setup-guide.md), with expected output at each step. Its static-config example was invalid TOML (a repeated `[daemon]` table) and is fixed.
+- **ADR 0003** (Linux input through evdev/uinput) and **ADR 0004** (protocol freeze and version negotiation, proposed). DESIGN.md's audit is brought up to date.
+
 ## [0.3.0] - 2026-11-21
 
 Adds macOS (preview), with downloads for Apple silicon and Intel, and start at login through launchd. All three desktop platforms now have downloads, an installer and an end-to-end test on CI.

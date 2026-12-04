@@ -1,12 +1,155 @@
 # Setup Guide
 
+Start with the [5-minute first run](#5-minute-first-run): two Linux machines,
+from nothing to moving the cursor between them. The rest of this page covers
+each step in more depth, other layouts, and troubleshooting. For Windows and
+macOS see [windows.md](windows.md) and [macos.md](macos.md).
+
 ## Requirements
 
-- **Linux** x86_64 or aarch64 (Ubuntu 22.04+, Fedora 38+, Arch, or similar)
+- **Linux** x86_64 or aarch64 (Ubuntu 22.04+, Fedora 38+, Arch, or similar), X11 or any Wayland compositor
 - User in the `input` group (for keyboard/mouse access)
 - `/dev/uinput` accessible (for virtual input devices)
-- Network connectivity between machines (port 24800/UDP by default)
-- Rust 1.75+ (if building from source)
+- Both machines on the same network, with **UDP 24800** open (and UDP 5353 for mDNS discovery)
+- Rust 1.89+ only if building from source
+
+## 5-minute first run
+
+The example uses a **workstation** (192.168.1.10) with a **laptop**
+(192.168.1.20) to its right. Do steps 1 to 4 on both machines, swapping names
+and positions on the laptop.
+
+### 1. Install (1 minute)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Adjoint-uk/cross-control/main/install.sh | bash
+```
+
+Or use a [package](#packages). If the installer or `doctor` tells you to join
+the `input` group, do so and **log out and back in** before going on:
+
+```bash
+sudo usermod -aG input "$USER"
+```
+
+### 2. Check the machine (30 seconds)
+
+```console
+$ cross-control doctor
+[warn] config     no config file at /home/you/.config/cross-control/config.toml (using defaults)
+                  create it with your [identity] name and [[screens]] layout; see examples/config.toml
+[ok  ] identity   SHA256:09:af:25:60:…:68:de
+[warn] trust      no trusted machines: every peer will be refused
+                  `cross-control pair <address>` or `cross-control trust add <name> <fingerprint>`
+[ok  ] devices    1 keyboard(s), 1 mouse/mice (12/12 devices readable): …
+[ok  ] uinput     /dev/uinput writable
+[ok  ] port       UDP 0.0.0.0:24800 is free
+[ok  ] clipboard  available
+[ok  ] session    wayland
+```
+
+The `config` and `trust` warnings are expected until steps 3 and 5 (output above is abridged). Fix any `[FAIL]` line with the
+command printed under it; [Linux permissions](#linux-permissions-setup) has the
+details. `doctor` exits 1 while anything fails.
+
+### 3. Configure (1 minute)
+
+Create `~/.config/cross-control/config.toml`. On the workstation:
+
+```toml
+[identity]
+name = "workstation"
+
+[daemon]
+screen_width = 2560      # this machine's resolution: Linux can't detect it
+screen_height = 1440
+
+[[screens]]
+name = "laptop"          # the other machine's identity.name
+position = "Right"       # the edge of THIS screen that leads to it
+address = "192.168.1.20" # optional with mDNS; must be an IP address
+```
+
+On the laptop: `name = "laptop"`, the laptop's resolution, and a `[[screens]]`
+entry with `name = "workstation"`, `position = "Left"` and
+`address = "192.168.1.10"`. Then check the file:
+
+```console
+$ cross-control config check
+/home/you/.config/cross-control/config.toml: OK
+```
+
+With more than one monitor, describe them with `[[monitors]]` instead of
+`screen_width`/`screen_height` (see [`examples/config.toml`](../examples/config.toml)).
+
+### 4. Start (10 seconds)
+
+```bash
+cross-control service install --enable   # start now and at every login
+```
+
+or, to run it in the foreground for now, `cross-control start`. The daemons
+see each other but **refuse to connect**: nothing is trusted yet, and the log
+says so.
+
+### 5. Pair (1 minute, once)
+
+On the laptop, show its fingerprint:
+
+```console
+$ cross-control identity
+Name:        laptop
+Fingerprint: SHA256:4f:1c:…:9a:03
+```
+
+On the workstation, pair with the laptop by IP address:
+
+```console
+$ cross-control pair 192.168.1.20 --name laptop
+Connecting to 192.168.1.20:24800 …
+
+Machine "laptop" at 192.168.1.20:24800
+  Fingerprint: SHA256:4f:1c:…:9a:03
+
+Check that this matches `cross-control identity` on "laptop".
+Trust this machine? [y/N] y
+Trusted "laptop" (saved to /home/you/.config/cross-control/known_peers).
+
+On "laptop", trust this machine back:
+
+  cross-control trust add "workstation" SHA256:09:af:…:68:de
+```
+
+Only answer `y` if the fingerprints match. Then run the printed `trust add`
+command on the laptop. The workstation redials configured peers with backoff,
+so they connect within a minute; `cross-control stop` and start again on both
+to connect at once.
+
+### 6. Use it (the rest of the 5 minutes)
+
+Move the cursor off the right edge of the workstation's screen: it appears on
+the laptop, and the workstation's keyboard types there. Move it off the
+laptop's left edge to come back. Copy text on one machine, cross, and paste on
+the other.
+
+**Ctrl+Shift+Escape** gives input back to the local machine at any time.
+
+```console
+$ cross-control status
+Status:  running
+PID:     41822
+Config:  /home/you/.config/cross-control/config.toml
+Name:    workstation
+Cert:    SHA256:09:af:…:68:de
+Focus:   local
+Peers:   1 connected
+
+  NAME                 STATE      LATENCY    ADDRESS
+  laptop               Idle       1 ms       192.168.1.20:24800
+```
+
+If the cursor doesn't cross, or crosses at the wrong place, see
+[Troubleshooting](#troubleshooting).
 
 ## Installation
 
@@ -34,6 +177,10 @@ sha256sum --check --ignore-missing SHA256SUMS
 tar xzf cross-control-$v-$t.tar.gz
 install -m 0755 cross-control-$v-$t/cross-control ~/.local/bin/
 ```
+
+### Packages
+
+Homebrew (`brew tap Adjoint-uk/cross-control https://github.com/Adjoint-uk/cross-control && brew install cross-control`), or the `.deb` / `.rpm` from the [latest release](https://github.com/Adjoint-uk/cross-control/releases/latest). The Linux packages install the udev rule and load `uinput` at boot; you only need to join the `input` group.
 
 ### Build from source
 
@@ -90,95 +237,31 @@ sudo iptables -A INPUT -p udp --dport 5353 -j ACCEPT
 
 On networks where mDNS is blocked (some enterprise WiFi, captive portals) set `[daemon] discovery = false` in `config.toml` and fall back to static `[[screens]]` entries with `address = "..."`.
 
-## Zero-Config Quick Start (mDNS)
+## Other ways to set up trust and addresses
 
-The fastest way to get two machines talking. Skip if your network blocks mDNS — use the static-config flow below instead.
+### Discovery only (no addresses)
 
-### 1. Install on both machines
+With mDNS working, leave `address` out of `[[screens]]`: each daemon advertises
+itself (with its fingerprint) on UDP 5353 and dials the peers it finds.
+`position` is still needed, so the daemon knows which edge leads where. You
+still pair once (step 5 above), using the peer's IP address for `pair`.
 
-```bash
-cargo install --path crates/cross-control-cli
-cross-control identity   # creates this machine's certificate and prints its fingerprint
-```
+On networks that block multicast (some enterprise Wi-Fi, guest networks), set
+`[daemon] discovery = false` and give every `[[screens]]` entry an `address`.
 
-Write down the SHA-256 fingerprint each machine prints. You will compare them in step 4 below.
+### Pinned fingerprints instead of `pair`
 
-### 2. Minimal config on each machine
-
-```toml
-# ~/.config/cross-control/config.toml
-[identity]
-name = "workstation"   # or "laptop" on the other machine
-
-[daemon]
-discovery = true        # mDNS on (this is the default)
-screen_width = 1920
-screen_height = 1080
-
-# Optional: declare which side the other machine is on. Without this,
-# cross-control discovers the peer but doesn't know where to hand off the cursor.
-[[screens]]
-name = "laptop"
-position = "Right"
-# no `address =` — discovery fills it in
-```
-
-### 3. Start both daemons
-
-```bash
-cross-control start
-```
-
-Each daemon finds the other over mDNS, but **refuses it**: nothing is trusted until you pair. The log says so, and tells you the command to run.
-
-### 4. Pair (once)
-
-On the workstation, connect to the laptop and compare the fingerprint it shows with the one you wrote down for the laptop in step 1:
-
-```bash
-cross-control pair laptop.local --name laptop
-```
-
-If it matches, confirm. The laptop is recorded in `~/.config/cross-control/known_peers`, and `pair` prints the command that makes the laptop trust the workstation back — run it on the laptop:
-
-```bash
-cross-control trust add "workstation" SHA256:12:34:…
-```
-
-Restart both daemons (`cross-control stop && cross-control start`) and they connect. (Peers with a configured `address` don't need the restart: the daemon keeps retrying them, backing off to once a minute.) From now on a peer presenting a different certificate under a trusted name is refused — the equivalent of SSH's "REMOTE HOST IDENTIFICATION HAS CHANGED". `cross-control trust` lists who is trusted; `cross-control trust remove <name>` revokes.
-
-You can instead pin fingerprints in `config.toml` (`fingerprint = "SHA256:…"` on a `[[screens]]` entry), or, on a network you fully control, set `[security] trust_on_first_use = true` to accept and remember the first certificate each name presents. See [ADR 0002](adr/0002-tofu-pairing.md) for the threat model.
-
-### 5. Use it
-
-Move the cursor to the configured edge. Press **Ctrl+Shift+Escape** to release.
-
-## Static Config: Two Linux Machines
-
-Use this when mDNS is blocked, or when you want the network address fixed. This example sets up a workstation (left) and laptop (right).
-
-### 1. Show each machine's fingerprint
-
-```bash
-cross-control trust
-```
-
-Note the fingerprint printed on each machine. Each machine pins the *other* machine's fingerprint in its config below (or use `cross-control pair`, as in the mDNS guide above).
-
-### 2. Create configuration
-
-**Workstation** (192.168.1.10):
+To configure both sides without running `pair` (for example from config
+management), run `cross-control identity` on each machine and pin the other's
+fingerprint in `config.toml`:
 
 ```toml
-# ~/.config/cross-control/config.toml
-
-[daemon]
-port = 24800
-
+# workstation
 [identity]
 name = "workstation"
 
 [daemon]
+port = 24800
 screen_width = 1920
 screen_height = 1080
 
@@ -186,48 +269,17 @@ screen_height = 1080
 name = "laptop"
 address = "192.168.1.20:24800"
 position = "Right"
-fingerprint = "SHA256:ab:cd:ef:..."  # laptop's fingerprint from step 1
+fingerprint = "SHA256:4f:1c:…"   # the laptop's `cross-control identity`
 ```
 
-**Laptop** (192.168.1.20):
+The laptop's file mirrors it, with `position = "Left"` and the workstation's
+fingerprint. `cross-control trust add <name> <fingerprint>` does the same
+without editing the config. [automation.md](automation.md) covers fleets.
 
-```toml
-# ~/.config/cross-control/config.toml
-
-[daemon]
-port = 24800
-
-[identity]
-name = "laptop"
-
-[daemon]
-screen_width = 1920
-screen_height = 1080
-
-[[screens]]
-name = "workstation"
-address = "192.168.1.10:24800"
-position = "Left"
-fingerprint = "SHA256:12:34:56:..."  # workstation's fingerprint from step 1
-```
-
-### 3. Start the daemon on both machines
-
-```bash
-cross-control start
-```
-
-### 4. Use it
-
-- Move your cursor to the **right edge** of the workstation screen — it appears on the laptop
-- Move the cursor to the **left edge** of the laptop screen — it returns to the workstation
-- Press **Ctrl+Shift+Escape** to immediately release input back to the local machine
-
-### 5. Check status
-
-```bash
-cross-control status
-```
+On a network you fully control you can instead set
+`[security] trust_on_first_use = true`, which accepts and remembers the first
+certificate each name presents. See [ADR 0002](adr/0002-tofu-pairing.md) for
+what that does and does not protect against.
 
 ## Three-Machine Setup
 
@@ -250,44 +302,26 @@ address = "192.168.1.30:24800"
 position = "Left"
 fingerprint = "SHA256:..."
 
-# Define that laptop's right neighbor is desktop (cursor wraps around)
+# Leaving the laptop by its right edge lands on the desktop
+# (the reverse link is added automatically)
 [[screen_adjacency]]
 screen = "laptop"
 neighbor = "desktop"
 position = "Right"
 ```
 
-## systemd User Service
-
-Run cross-control as a background service that starts on login:
+## Start at login
 
 ```bash
-# Create service directory
-mkdir -p ~/.config/systemd/user/
-
-# Create service file
-cat > ~/.config/systemd/user/cross-control.service <<EOF
-[Unit]
-Description=cross-control virtual KVM daemon
-After=network.target
-
-[Service]
-Type=simple
-ExecStart=$(which cross-control) start
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-EOF
-
-# Enable and start
-systemctl --user daemon-reload
-systemctl --user enable --now cross-control
-
-# Check logs
-journalctl --user -u cross-control -f
+cross-control service install --enable   # writes a systemd user unit and starts it
+systemctl --user status cross-control
+journalctl --user -u cross-control -f    # follow logs
+cross-control service uninstall          # stop it and remove the unit
 ```
+
+`cross-control service unit` prints the unit without installing it. To start
+the daemon before you log in, enable lingering:
+`sudo loginctl enable-linger "$USER"`.
 
 ## Troubleshooting
 
@@ -316,10 +350,19 @@ echo 'KERNEL=="uinput", MODE="0660", GROUP="input"' | sudo tee /etc/udev/rules.d
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
+### "peer not trusted" / peers never connect
+
+Nothing is trusted by default. Check `cross-control trust` on **both**
+machines: each must list the other under the name in its `identity.name`. Run
+`cross-control pair <ip> --name <name>` on one and the printed `trust add` on
+the other. If a machine was reinstalled, its fingerprint changed:
+`cross-control trust remove <name>` and pair again.
+
 ### Connection refused or timeout
 
 - Check that the daemon is running on both machines: `cross-control status`
 - Check firewall allows UDP port 24800
+- `address` must be an IP address (with or without `:port`); host names such as `laptop.local` are not resolved
 - Verify the IP addresses in config are correct and reachable: `ping 192.168.1.20`
 - Check that both machines are on the same network
 
@@ -328,6 +371,14 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 - Ensure screen positions match: if machine A has machine B on the "Right", machine B should have machine A on the "Left"
 - Check that `screen_width` and `screen_height` in config match your actual display resolution
 - Move the cursor firmly to the screen edge
+- On Wayland the daemon can't read the pointer, so it follows raw mouse motion, before pointer acceleration, and crossings can happen early or late ([#3](https://github.com/Adjoint-uk/cross-control/issues/3)). A flat pointer-acceleration profile should reduce the drift. On X11 it reads the real pointer, but only if the daemon has `DISPLAY`: a service started before your session exports it falls back to the Wayland behaviour, so restart it after login (`systemctl --user restart cross-control`).
+- If the pointer lands somewhere odd after a crossing, check that `[[monitors]]` or `screen_width`/`screen_height` match your real layout; the log warns when the pointer is outside the configured desktop.
+
+### Clipboard doesn't sync
+
+- `cross-control doctor` reports whether the clipboard is reachable. The daemon must run inside your graphical session (`DISPLAY` or `WAYLAND_DISPLAY` set); a lingering service started before login has no clipboard.
+- On Wayland the clipboard uses the data-control protocol when the compositor offers it (wlroots-based compositors, KDE), and otherwise XWayland. A compositor with neither does not sync the clipboard.
+- Content larger than `[clipboard] max_size` (about 1 MiB by default) is not sent.
 
 ### High latency
 
