@@ -4,13 +4,14 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use cross_control_types::{
-    DeviceCapability, DeviceInfo, InputEvent, ScrollDirection, VirtualDeviceId,
+    DeviceCapability, DeviceInfo, InputEvent, ScreenGeometry, ScrollDirection, VirtualDeviceId,
 };
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, EventType, KeyCode as EvdevKey, RelativeAxisCode};
 use tracing::{info, trace};
 
 use super::keymap;
+use super::pointer::Pointer;
 use crate::error::InputError;
 use crate::InputEmulation;
 
@@ -18,6 +19,8 @@ use crate::InputEmulation;
 pub struct UinputEmulation {
     devices: HashMap<VirtualDeviceId, VirtualDevice>,
     next_id: u32,
+    /// Reads and warps the real pointer (X11, or a uinput absolute device).
+    pointer: Pointer,
 }
 
 impl Default for UinputEmulation {
@@ -31,6 +34,7 @@ impl UinputEmulation {
         Self {
             devices: HashMap::new(),
             next_id: 1,
+            pointer: Pointer::new(),
         }
     }
 
@@ -139,6 +143,21 @@ impl InputEmulation for UinputEmulation {
         self.devices.clear();
         info!(count, "shut down emulation backend");
         Ok(())
+    }
+
+    async fn set_desktop(&mut self, desktop: ScreenGeometry) -> Result<(), InputError> {
+        self.pointer.set_desktop(desktop);
+        Ok(())
+    }
+
+    // The X11 requests below are blocking round trips on a local socket
+    // (well under a millisecond), short enough to make inline.
+    async fn pointer_position(&mut self) -> Option<(i32, i32)> {
+        self.pointer.position()
+    }
+
+    async fn warp_pointer(&mut self, x: i32, y: i32) -> Result<bool, InputError> {
+        self.pointer.warp(x, y)
     }
 }
 

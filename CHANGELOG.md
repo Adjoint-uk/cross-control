@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The release workflow builds the packages and installs and removes each one (Ubuntu, and Fedora in a container). Before publishing, it installs from the Homebrew formula and the Scoop manifest. After publishing, it opens a pull request that points them at the new release.
 - **`service install` survives package upgrades.** Installed by Homebrew or Scoop, the service now runs the package manager's stable path to the current version, not the versioned one an upgrade removes.
 
+### Fixed
+
+- **Linux: edge crossings follow the real pointer.** The daemon tracked its cursor from raw evdev deltas, which miss pointer acceleration, so crossings drifted from where the pointer was on screen. On X11 it now reads the real pointer on every move (on both the controlling and the controlled machine) and warps it to where the cursor lands when control arrives or comes back. On Wayland, where the pointer cannot be read, the warp goes through a uinput absolute pointer, so the pointer at least enters where the crossing happened. A pointer outside the configured `[[monitors]]` layout is ignored with a warning, falling back to relative motion.
+
 ## [0.3.0] - 2026-11-21
 
 Adds macOS (preview), with downloads for Apple silicon and Intel, and start at login through launchd. All three desktop platforms now have downloads, an installer and an end-to-end test on CI.

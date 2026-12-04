@@ -68,6 +68,11 @@ impl EvdevCapture {
         let mut dev_id: u32 = 0;
 
         for (path, device) in evdev::enumerate() {
+            // Our own absolute pointer (used to warp the cursor) is not a
+            // physical device to capture.
+            if device.name() == Some(super::pointer::ABSOLUTE_POINTER_NAME) {
+                continue;
+            }
             let supported = device.supported_events();
             let mut capabilities = Vec::new();
 

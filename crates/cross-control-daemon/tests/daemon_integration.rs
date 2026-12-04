@@ -1804,3 +1804,169 @@ async fn test_absolute_cursor_position_crosses_and_is_not_forwarded() {
 
     pair.shutdown().await;
 }
+
+// ---------------------------------------------------------------------------
+// Pointer sync: the virtual cursor follows the real pointer, and the real
+// pointer is put where a crossing lands
+// ---------------------------------------------------------------------------
+
+/// Wait until `emulation` has warped the pointer to `to`.
+async fn wait_for_warp(emulation: &MockEmulationHandle, to: (i32, i32)) {
+    let found = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if emulation.warps().contains(&to) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(
+        found.is_ok(),
+        "expected a warp to {to:?}, got {:?}",
+        emulation.warps()
+    );
+}
+
+async fn wait_for_handshakes(pair: &mut TestPair) {
+    for status in [&mut pair.status_a, &mut pair.status_b] {
+        wait_for_status(status, Duration::from_secs(5), |s| s.session_count >= 1)
+            .await
+            .expect("handshake");
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+#[tokio::test]
+async fn test_backend_is_told_the_desktop() {
+    let mut pair = setup_pair().await;
+    wait_for_handshakes(&mut pair).await;
+    let desktop = pair.emulation_a.desktop().expect("set_desktop called");
+    assert_eq!(
+        (desktop.x, desktop.y, desktop.width, desktop.height),
+        (0, 0, 1920, 1080)
+    );
+    pair.shutdown().await;
+}
+
+/// Raw deltas lack pointer acceleration: crossings must follow where the
+/// real pointer is, not where the deltas add up to.
+#[tokio::test]
+async fn test_crossing_follows_real_pointer_not_raw_deltas() {
+    let mut pair = setup_pair().await;
+    wait_for_handshakes(&mut pair).await;
+
+    // Deltas that would add up far past the right edge, while the real
+    // pointer (slow, decelerated motion) is still mid-screen: no crossing.
+    pair.emulation_a.set_pointer(Some((960, 540)));
+    for _ in 0..5 {
+        pair.feed_a.send(mouse(500, 0)).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        pair.status_a.borrow().controlling.is_none(),
+        "must not cross while the real pointer is mid-screen"
+    );
+
+    // Acceleration carried the real pointer to the edge with small deltas:
+    // the crossing happens there, at the real pointer's height.
+    pair.emulation_a.set_pointer(Some((1919, 700)));
+    pair.feed_a.send(mouse(3, 0)).await.unwrap();
+    wait_for_status(&mut pair.status_a, Duration::from_secs(5), |s| {
+        s.controlling.is_some()
+    })
+    .await
+    .expect("A should cross when the real pointer reaches the edge");
+
+    // B puts its real pointer where the cursor enters: its left edge, at
+    // the same height (same resolution).
+    wait_for_warp(&pair.emulation_b, (0, 700)).await;
+
+    // Taking control back with the hotkey brings the pointer to the middle
+    // of A's desktop, where its virtual cursor is.
+    press_release_hotkey(&pair.feed_a).await;
+    wait_for_status(&mut pair.status_a, Duration::from_secs(5), |s| {
+        s.controlling.is_none()
+    })
+    .await
+    .expect("hotkey should release control");
+    wait_for_warp(&pair.emulation_a, (960, 540)).await;
+
+    pair.shutdown().await;
+}
+
+/// The controlled side tracks its real pointer too (injected motion is
+/// accelerated locally), and the controller warps its pointer to where the
+/// cursor comes back.
+#[tokio::test]
+async fn test_controlled_side_follows_real_pointer_and_return_warps_home() {
+    let mut pair = setup_pair().await;
+    wait_for_handshakes(&mut pair).await;
+
+    // B's pointer is readable; the entry warp moves it to (0, 300).
+    pair.emulation_b.set_pointer(Some((960, 540)));
+    pair.emulation_a.set_pointer(Some((1919, 300)));
+    pair.feed_a.send(mouse(1, 0)).await.unwrap();
+    wait_for_status(&mut pair.status_b, Duration::from_secs(5), |s| {
+        s.controlled_by.is_some()
+    })
+    .await
+    .expect("B should be controlled");
+    wait_for_warp(&pair.emulation_b, (0, 300)).await;
+    assert_eq!(pair.emulation_b.pointer(), Some((0, 300)));
+    wait_for_status(&mut pair.status_a, Duration::from_secs(5), |s| {
+        s.controlling.is_some()
+    })
+    .await
+    .expect("A should be controlling");
+    // Let B accept A's input stream.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Injected motion was accelerated on B: its real pointer is well inside
+    // the screen. A small move leaves the entry edge without reaching it.
+    pair.emulation_b.set_pointer(Some((600, 300)));
+    pair.feed_a.send(mouse(-1, 0)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        pair.status_b.borrow().controlled_by.is_some(),
+        "B must stay controlled while its pointer is mid-screen"
+    );
+
+    // An accelerated move then takes B's pointer close to the left edge;
+    // the next small move reaches it and hands the cursor back. Summing the
+    // raw deltas (-1, -5) from the entry edge would never have left it.
+    pair.emulation_b.set_pointer(Some((3, 450)));
+    pair.feed_a.send(mouse(-5, 0)).await.unwrap();
+    wait_for_status(&mut pair.status_a, Duration::from_secs(5), |s| {
+        s.controlling.is_none()
+    })
+    .await
+    .expect("B should hand the cursor back to A");
+
+    // A's real pointer comes back on its right edge, at the same height.
+    wait_for_warp(&pair.emulation_a, (1919, 450)).await;
+    assert_eq!(pair.emulation_a.pointer(), Some((1919, 450)));
+
+    pair.shutdown().await;
+}
+
+/// A pointer outside the configured desktop means the layout does not match
+/// the display; it is ignored and edge detection falls back to deltas.
+#[tokio::test]
+async fn test_pointer_outside_desktop_falls_back_to_deltas() {
+    let mut pair = setup_pair().await;
+    wait_for_handshakes(&mut pair).await;
+
+    pair.emulation_a.set_pointer(Some((5000, 540)));
+    for _ in 0..5 {
+        pair.feed_a.send(mouse(500, 0)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    wait_for_status(&mut pair.status_a, Duration::from_secs(5), |s| {
+        s.controlling.is_some()
+    })
+    .await
+    .expect("deltas should still cross when the pointer cannot be trusted");
+
+    pair.shutdown().await;
+}

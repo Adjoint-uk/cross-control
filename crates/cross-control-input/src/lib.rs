@@ -7,7 +7,7 @@
 
 use async_trait::async_trait;
 use cross_control_types::{
-    Barrier, BarrierId, CapturedEvent, DeviceInfo, InputEvent, VirtualDeviceId,
+    Barrier, BarrierId, CapturedEvent, DeviceInfo, InputEvent, ScreenGeometry, VirtualDeviceId,
 };
 use tokio::sync::mpsc;
 
@@ -84,4 +84,30 @@ pub trait InputEmulation: Send + 'static {
 
     /// Shut down the emulation backend and destroy all virtual devices.
     async fn shutdown(&mut self) -> Result<(), InputError>;
+
+    /// Tell the backend the extent of this machine's desktop, in the same
+    /// pixel coordinates as [`pointer_position`](Self::pointer_position) and
+    /// [`warp_pointer`](Self::warp_pointer). Called once before either is
+    /// used; backends that warp through a virtual absolute device size it
+    /// here. The default does nothing.
+    async fn set_desktop(&mut self, _desktop: ScreenGeometry) -> Result<(), InputError> {
+        Ok(())
+    }
+
+    /// Where the system pointer really is, in desktop pixels, or `None` when
+    /// the backend cannot tell (the default).
+    ///
+    /// The daemon tracks a virtual cursor for edge detection. Relative motion
+    /// alone drifts from the real pointer, because the window system applies
+    /// pointer acceleration the raw deltas do not include; a backend that can
+    /// read the real position lets the daemon resynchronise on every move.
+    async fn pointer_position(&mut self) -> Option<(i32, i32)> {
+        None
+    }
+
+    /// Move the system pointer to `(x, y)` in desktop pixels. Returns
+    /// `Ok(false)` when the backend cannot move the pointer (the default).
+    async fn warp_pointer(&mut self, _x: i32, _y: i32) -> Result<bool, InputError> {
+        Ok(false)
+    }
 }
