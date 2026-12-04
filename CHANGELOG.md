@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The release workflow builds the packages and installs and removes each one (Ubuntu, and Fedora in a container). Before publishing, it installs from the Homebrew formula and the Scoop manifest. After publishing, it opens a pull request that points them at the new release.
 - **`service install` survives package upgrades.** Installed by Homebrew or Scoop, the service now runs the package manager's stable path to the current version, not the versioned one an upgrade removes.
 
+### Documentation
+
+- **The docs now match the code.** The README no longer claims 0-RTT reconnection (not implemented, [#10](https://github.com/Adjoint-uk/cross-control/issues/10)) or wlroots-specific Wayland support, and gives LAN Mouse's encryption correctly. `docs/architecture.md` lists the backends that exist (it listed Wayland backends that were never built), and `docs/protocol.md` is at protocol 0.3, with clipboard on the control stream.
+- **5-minute first run** in [docs/setup-guide.md](docs/setup-guide.md), with expected output at each step. Its static-config example was invalid TOML (a repeated `[daemon]` table) and is fixed.
+- **ADR 0003** (Linux input through evdev/uinput) and **ADR 0004** (protocol freeze and version negotiation, proposed). DESIGN.md's audit is brought up to date.
+
 ## [0.3.0] - 2026-11-21
 
 Adds macOS (preview), with downloads for Apple silicon and Intel, and start at login through launchd. All three desktop platforms now have downloads, an installer and an end-to-end test on CI.

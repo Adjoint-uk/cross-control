@@ -1,5 +1,7 @@
 # Software KVM Landscape Research (March 2026)
 
+> Corrected December 2026: LAN Mouse encrypts with DTLS, cross-control's Windows backend shipped as a preview in 0.2.0, and 0-RTT reconnect is not implemented. The rest is as researched in March.
+
 Competitive analysis for cross-control positioning.
 
 ## Software KVM Solutions
@@ -41,7 +43,7 @@ Competitive analysis for cross-control positioning.
 
 ### LAN Mouse — Rust, Cross-platform
 - Rust-based, cross-platform (Linux, Windows, macOS).
-- Custom protocol. GPL-3.0.
+- Custom protocol, encrypted with DTLS. GPL-3.0.
 - https://github.com/feschber/lan-mouse
 
 ## Hardware KVM-over-IP (Clinical Grade)
@@ -68,14 +70,14 @@ For safety-critical clinical environments (treatment rooms), hardware KVM is the
 | **Status** | Dead | Slow | Active | Active | Active | Active | **Active** |
 | **Language** | C++ | C++ | C++ | C++ | Rust | Rust | **Rust** |
 | **Protocol** | Synergy v1 | Synergy v1 | Synergy v1 | Proprietary | Custom | Custom | **QUIC** |
-| **Encryption** | Optional TLS | Optional TLS | Optional TLS | TLS | TLS | None | **TLS 1.3 always** |
+| **Encryption** | Optional TLS | Optional TLS | Optional TLS | TLS | TLS | DTLS | **TLS 1.3 always** |
 | **Discovery** | No | No | No | No | No | No | **mDNS** |
-| **Wayland** | No | Partial | Partial | Partial | Yes | Yes | **Native** |
-| **Windows** | Yes | Yes | Yes | Yes | No | Yes | **Planned** |
+| **Wayland** | No | Partial | Partial | Partial | Yes | Yes | **Yes (evdev/uinput)** |
+| **Windows** | Yes | Yes | Yes | Yes | No | Yes | **Preview (0.2.0)** |
 | **License** | GPL-2.0 | GPL-2.0 | GPL-2.0 | Proprietary | GPL-3.0 | GPL-3.0 | **MIT/Apache-2.0** |
 
 ### Key differentiators
-1. **QUIC transport** — no other KVM uses this. Built-in TLS 1.3, multiplexed streams, 0-RTT reconnect.
+1. **QUIC transport** — built-in TLS 1.3 and multiplexed streams. (0-RTT resume is possible with QUIC but not implemented; see ADR 0001's implementation notes.)
 2. **mDNS zero-config** — machines find each other automatically.
 3. **Permissive license** — MIT/Apache-2.0 enables commercial and clinical deployment without GPL concerns.
 4. **Rust** — memory safety without garbage collection. Suitable for long-running daemon processes.

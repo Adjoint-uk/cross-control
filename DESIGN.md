@@ -5,20 +5,23 @@ The road from `0.1.0-alpha.1` to `1.0.0` — *why* the project exists, *what
 
 > **The live task list is [GitHub Issues](https://github.com/Adjoint-uk/cross-control/issues), grouped by [milestone](https://github.com/Adjoint-uk/cross-control/milestones).** This document is the narrative, not a checklist — it does not track status, so it can't go stale. Issues are the checkboxes; this is the story. The competitive reasoning lives in [`docs/research-kvm-landscape.md`](docs/research-kvm-landscape.md); the decisions in [`docs/adr/`](docs/adr/).
 
-## Where we already are (audit, 2026-05-23)
+## Where we already are (audit, 2026-12-04, at 0.3.0 plus unreleased packaging)
 
-The codebase is past the v0.2.0-alpha *code* milestone — only hardware bring-up and the demo remain.
+Three releases are out (`0.1.0-alpha.1`, `0.2.0`, `0.3.0`). Linux is the main platform; Windows and macOS are previews tested end to end on CI runners, not yet on physical machines.
 
-- **64 tests passing** across the workspace (`cargo test --workspace`) + 1 ignored (`mdns_loopback`, needs multicast). CI green. Clippy clean under `-D warnings`.
-- **`cross-control-types`** (994 LOC, 33 tests) — shared event/device/geometry types.
-- **`cross-control-protocol`** (498 LOC) — QUIC connection, TLS, wire format, multi-stream control/input.
-- **`cross-control-input`** (1370 LOC) — full Linux backend over evdev/uinput, plus a `mock` backend for tests.
-- **`cross-control-daemon`** (~1700 LOC) — async handshake, edge-based barrier crossing, multi-hop adjacency routing, EnterAck flow, hotkey release, virtual device announce/map/destroy, ping/pong, entry-edge bounce suppression, discovery-driven outbound dials with per-address dedupe.
-- **`cross-control-discovery`** (~500 LOC) — `Discovery` trait + `MdnsDiscovery` (mdns-sd, fingerprint TXT records) + `DiscoveryAggregator` (multi-backend fan-in with `MachineId` dedupe) + `StaticDiscovery` (wraps config peers).
-- **`cross-control-cli`** (269 LOC) — `start`, `stop`, `status`, `generate-cert`, `pair`.
-- **`cross-control-certgen`** (125 LOC) — TLS cert generation + SHA-256 fingerprinting.
-- **`cross-control-clipboard`** — text, HTML, and PNG image backends shipped over `arboard`, with a per-hand-off size cap. Chunked streaming of large images remains.
-- **`cross-control-tui-test`** (884 LOC) — TUI harness for visual testing.
+- **200 tests passing** on Linux (`cargo test --workspace`), 2 ignored (need a display or multicast). Clippy clean under `-D warnings`, `cargo fmt` clean. CI builds and tests Linux, Windows and macOS, checks MSRV 1.89 and `cargo-deny`, and fuzzes the wire decoder weekly.
+- **`cross-control-types`** (~1.2k LOC) — events, devices, display layouts, protocol messages (version 0.3).
+- **`cross-control-protocol`** (~1.6k LOC) — QUIC (quinn) with mutual TLS 1.3, fingerprint verification, length-prefixed bincode v2 framing, control and input streams.
+- **`cross-control-input`** (~4.6k LOC) — Linux (evdev/uinput), Windows (low-level hooks/`SendInput`), macOS (Quartz event tap/`CGEventPost`), headless `none`, and `mock`.
+- **`cross-control-daemon`** (~7.2k LOC) — handshake, edge crossing with multi-monitor and multi-hop adjacency, `EnterReject` tie-breaks, hotkey release, device mirroring, clipboard hand-off, trust store, redialer with backoff, local control socket.
+- **`cross-control-discovery`** (~0.8k LOC) — mDNS (fingerprint in TXT records), static peers, and an aggregator that dedupes by machine id.
+- **`cross-control-clipboard`** (~0.5k LOC) — text, HTML and PNG over `arboard` (X11 backend; on Wayland through XWayland), polled, with a per-hand-off size cap.
+- **`cross-control-cli`** (~3k LOC) — `start`, `stop`, `status`, `doctor`, `identity`, `config check`, `pair`, `trust`, `service`, `generate-cert`; `--json` and stable exit codes throughout.
+- **`cross-control-certgen`** (125 LOC) — self-signed certificates and SHA-256 fingerprints.
+- **`cross-control-tui-test`** (~0.9k LOC) — TUI harness for watching a session by eye.
+- **Distribution** — install scripts, signed release archives for five targets, and (unreleased on `main`) Homebrew, Scoop, `.deb` and `.rpm`. Ansible role and PowerShell module for fleets.
+
+**Known gaps** going into 0.4.0: a peer that disappears holds captured input until QUIC's idle timeout ([#10](https://github.com/Adjoint-uk/cross-control/issues/10)); Linux edge crossing drifts from the real cursor ([#3](https://github.com/Adjoint-uk/cross-control/issues/3), see [ADR 0003](docs/adr/0003-linux-input-evdev-uinput.md)); no physical two-machine sign-off yet ([#1](https://github.com/Adjoint-uk/cross-control/issues/1)).
 
 ---
 
@@ -26,21 +29,21 @@ The codebase is past the v0.2.0-alpha *code* milestone — only hardware bring-u
 
 ### Phase 1 — "It actually works on two real machines" → `v0.2.0-alpha`
 
-Two Linux laptops on the same LAN find each other automatically, pair on first contact, and the cursor crosses between them. Recorded as asciinema, linked from the README. The *code* is done; what's left is real-hardware bring-up, the demo, and the tag.
+Two Linux laptops on the same LAN find each other automatically, pair on first contact, and the cursor crosses between them. Recorded as asciinema, linked from the README. *Shipped in code by 0.2.0;* the real-hardware bring-up and demo recording are still open and are part of 0.4.0.
 
-### Phase 2 — "It's pleasant" → `v0.5.0-beta`
+### Phase 2 — "It's pleasant" → `0.4.0` / `0.5.0-beta`
 
-A developer can install it, follow `docs/setup-guide.md`, and use it as a daily driver between two Linux machines without paper cuts. Clipboard (text shipped; HTML/images next), multi-monitor, TOML layouts, reconnect/0-RTT resume, a systemd user service, and a `status` that shows peers/latency/focus.
+A developer can install it, follow `docs/setup-guide.md`, and use it as a daily driver between two Linux machines without paper cuts. Clipboard, multi-monitor, TOML layouts, a systemd user service and a `status` with peers and latency shipped in 0.2.0. What remains is reliability: fast recovery when a peer drops (plain reconnect first; 0-RTT resume only if measurements justify it), accurate Linux edge crossing, and native Wayland clipboard. 0.4.0 is the reliability release.
 
 ### Phase 3 — "It's portable" → `v0.9.0`
 
-Linux ↔ Windows works end-to-end. A Windows input backend (SendInput/RawInput), macOS receive-side (CGEventPost), Windows back in CI, distro packaging (`.deb`/AUR/Homebrew/Flatpak), `cargo deny` in CI, and signed release binaries.
+Linux ↔ Windows works end-to-end. *Shipped as previews:* Windows (hooks/`SendInput`, 0.2.0) and macOS (event tap/`CGEventPost`, 0.3.0), all three in CI, `cargo deny`, and release archives with signed provenance. *Next:* Homebrew/Scoop/`.deb`/`.rpm` (merged, first released in 0.4.0), AUR/Flatpak, code signing for Windows and macOS, and validation on physical machines.
 
 ### Phase 4 — "It's v1.0" → `1.0.0`
 
 The wire protocol is frozen with version negotiation, the security model is documented, and the project can make a SemVer commitment. Fuzzing on the protocol decoder, a verified 3-machine star topology, a project website, and an announcement plan.
 
-**ADRs:** 0001 QUIC-only transport (done) · 0002 TOFU cert pinning, no CA (done) · 0003 Wayland-native via evdev/uinput, not XTest · 0004 protocol freeze + version negotiation.
+**ADRs:** [0001](docs/adr/0001-quic-transport.md) QUIC-only transport (accepted) · [0002](docs/adr/0002-tofu-pairing.md) TOFU cert pinning, no CA (accepted) · [0003](docs/adr/0003-linux-input-evdev-uinput.md) Linux input through evdev/uinput, not the display server (accepted) · [0004](docs/adr/0004-protocol-freeze.md) protocol freeze and version negotiation (proposed).
 
 ---
 
