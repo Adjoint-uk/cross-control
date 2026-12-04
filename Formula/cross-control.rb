@@ -2,28 +2,28 @@
 class CrossControl < Formula
   desc "Share one keyboard and mouse across Linux, Windows and macOS machines"
   homepage "https://cross-control.adjoint.uk"
-  version "0.3.0"
+  version "0.4.0"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     on_arm do
-      url "https://github.com/Adjoint-uk/cross-control/releases/download/v0.3.0/cross-control-0.3.0-aarch64-apple-darwin.tar.gz"
-      sha256 "5d3cda88e38a490ab2b751a7dbd17ba2683b87a9d84cc1611e3a7e580f4701cb"
+      url "https://github.com/Adjoint-uk/cross-control/releases/download/v0.4.0/cross-control-0.4.0-aarch64-apple-darwin.tar.gz"
+      sha256 "26611d3b827a29c7c1029ad456427231bfc27f4e4ce560eec466176b6dbc17c8"
     end
     on_intel do
-      url "https://github.com/Adjoint-uk/cross-control/releases/download/v0.3.0/cross-control-0.3.0-x86_64-apple-darwin.tar.gz"
-      sha256 "97bda1009ce92e20a238648c3c7d2a985b8c0d2a45fe7fa70b784bce2f3ed3af"
+      url "https://github.com/Adjoint-uk/cross-control/releases/download/v0.4.0/cross-control-0.4.0-x86_64-apple-darwin.tar.gz"
+      sha256 "51e121f6434102a8b0d9375824e5383629b0aeed36e3a9f8196b3905eb6a9c68"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/Adjoint-uk/cross-control/releases/download/v0.3.0/cross-control-0.3.0-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "6b11d37295e5eb40fbe85cfba4dc1e422565de619dd8e50f8b9ea05939990424"
+      url "https://github.com/Adjoint-uk/cross-control/releases/download/v0.4.0/cross-control-0.4.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "a9a4a0c08440afd9d727b0aaf573dbbba2ee23d1af7a100473c168066a8167e1"
     end
     on_intel do
-      url "https://github.com/Adjoint-uk/cross-control/releases/download/v0.3.0/cross-control-0.3.0-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "f38239ea3ef48ce0ad632f00a4b808ca32d1c9d55e8309235277ed2f1c8a7887"
+      url "https://github.com/Adjoint-uk/cross-control/releases/download/v0.4.0/cross-control-0.4.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "304d96930d41ce92f9f201dc328548bc129c2e9fd232be43f14ac1586c29a6b7"
     end
   end
 
