@@ -57,8 +57,9 @@ anyhow = "1"
 # Certificate generation
 rcgen = "0.13"
 
-# Clipboard
-arboard = "3"
+# Clipboard. `wayland-data-control` lets arboard use the Wayland clipboard
+# directly instead of needing XWayland; it is a no-op off Linux/BSD.
+arboard = { version = "3", features = ["wayland-data-control"] }
 
 # Image codec for clipboard PNG <-> raw RGBA conversion
 image = { version = "0.25", default-features = false, features = ["png"] }

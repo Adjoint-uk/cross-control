@@ -4,7 +4,7 @@
 //! ship today:
 //!
 //! - [`arboard_backend::ArboardClipboard`] (feature `arboard`, default) —
-//!   real clipboard over X11, macOS, Windows, and wlroots-based Wayland.
+//!   real clipboard over X11, macOS, Windows, and Wayland (data-control).
 //! - [`mock::MockClipboard`] (feature `mock`) — in-memory, for tests and
 //!   headless runs.
 //!

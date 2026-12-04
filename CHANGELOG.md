@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Scoop** (Windows): `scoop bucket add cross-control https://github.com/Adjoint-uk/cross-control`, then `scoop install cross-control`.
   - **`.deb` and `.rpm` packages** for x86_64 and ARM64 on every release. They install the binary, a udev rule giving the `input` group `/dev/uinput`, and boot-time loading of `uinput`, so only joining the `input` group is left to do by hand.
   - The release workflow builds the packages and installs and removes each one (Ubuntu, and Fedora in a container). Before publishing, it installs from the Homebrew formula and the Scoop manifest. After publishing, it opens a pull request that points them at the new release.
+- **Clipboard sharing on Wayland.** The clipboard backend now uses the Wayland data-control protocol, so clipboard sync works in a pure Wayland session on wlroots compositors (Sway, Hyprland, river) and KDE Plasma, with no XWayland needed. Before, the backend only spoke X11, so it worked through XWayland or not at all. Compositors without data-control still fall back to XWayland when it is running.
 - **`service install` survives package upgrades.** Installed by Homebrew or Scoop, the service now runs the package manager's stable path to the current version, not the versioned one an upgrade removes.
 
 ## [0.3.0] - 2026-11-21
