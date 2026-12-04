@@ -2,13 +2,40 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
-use quinn::Endpoint;
+use quinn::{Endpoint, IdleTimeout, TransportConfig};
 use tracing::{debug, info};
 
 use crate::connection::PeerConnection;
 use crate::error::ProtocolError;
 use crate::tls;
+
+/// How often an otherwise quiet connection sends a QUIC keep-alive (PING
+/// frame). Keeps NAT bindings open and gives the idle timer something to
+/// measure while no input is flowing.
+pub const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long a connection may go without receiving anything from the peer
+/// before it is considered dead and closed. With a keep-alive every
+/// [`KEEP_ALIVE_INTERVAL`], this is several missed round trips: long enough
+/// to ride out a brief Wi-Fi hiccup, short enough that a peer that vanishes
+/// (sleep, cable pulled, crash) does not leave input captured for long.
+///
+/// QUIC uses the smaller of the two sides' values, so an older peer with
+/// quinn's 30 s default still gets this bound from our side.
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Transport parameters shared by every connection, inbound and outbound.
+#[must_use]
+pub fn transport_config() -> Arc<TransportConfig> {
+    let mut config = TransportConfig::default();
+    config.keep_alive_interval(Some(KEEP_ALIVE_INTERVAL));
+    config.max_idle_timeout(Some(
+        IdleTimeout::try_from(IDLE_TIMEOUT).expect("idle timeout fits a QUIC varint"),
+    ));
+    Arc::new(config)
+}
 
 /// QUIC transport layer for cross-control.
 ///
