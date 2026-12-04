@@ -11,7 +11,7 @@
 
   Or, to choose options:
 
-    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Adjoint-uk/cross-control/main/install.ps1))) -Version 0.3.0 -Autostart
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Adjoint-uk/cross-control/main/install.ps1))) -Version 0.4.0 -Autostart
 
 .PARAMETER Version
   Version to install (default: the newest release).
