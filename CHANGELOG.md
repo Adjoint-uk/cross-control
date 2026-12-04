@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-04
+
+A reliability release. Input is released within seconds when the other machine drops, Linux edge crossings follow the real pointer, clipboard sharing works on pure Wayland, and there are Homebrew, Scoop, `.deb` and `.rpm` packages. The Linux pointer fix is tested on CI but not yet on a physical two-machine setup.
+
 ### Added
 
 - **Package managers.** The tap and bucket live in this repository, so updating them is a reviewed pull request like any other change.

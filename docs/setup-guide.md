@@ -170,7 +170,7 @@ Download the archive for your platform and `SHA256SUMS` from
 [GitHub Releases](https://github.com/Adjoint-uk/cross-control/releases):
 
 ```bash
-v=0.3.0; t=x86_64-unknown-linux-gnu   # or aarch64-unknown-linux-gnu
+v=0.4.0; t=x86_64-unknown-linux-gnu   # or aarch64-unknown-linux-gnu
 curl -fsSLO https://github.com/Adjoint-uk/cross-control/releases/download/v$v/cross-control-$v-$t.tar.gz
 curl -fsSLO https://github.com/Adjoint-uk/cross-control/releases/download/v$v/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
