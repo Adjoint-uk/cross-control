@@ -45,6 +45,9 @@ struct TestPair {
     /// A's certificate fingerprint.
     fingerprint_a: String,
 
+    /// The relay A reaches B through, when the test asked for one.
+    relay: Option<Relay>,
+
     // Join handles
     handle_a: tokio::task::JoinHandle<()>,
     handle_b: tokio::task::JoinHandle<()>,
@@ -68,6 +71,8 @@ struct PairOpts {
     b_trust: BTrust,
     /// B also dials A (both sides have the other's address).
     b_dials_a: bool,
+    /// A reaches B through a [`Relay`] the test can cut.
+    via_relay: bool,
 }
 
 impl Default for PairOpts {
@@ -75,7 +80,63 @@ impl Default for PairOpts {
         Self {
             b_trust: BTrust::PinsA,
             b_dials_a: false,
+            via_relay: false,
         }
+    }
+}
+
+/// A UDP relay between one client and one server, standing in for the
+/// network. Cutting it drops every datagram both ways, as when a machine
+/// sleeps or its cable is pulled: neither side is told anything.
+struct Relay {
+    addr: SocketAddr,
+    cut: Arc<AtomicBool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Relay {
+    async fn start(server: SocketAddr) -> Self {
+        let front = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let back = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        back.connect(server).await.unwrap();
+        let addr = front.local_addr().unwrap();
+        let cut = Arc::new(AtomicBool::new(false));
+        let is_cut = Arc::clone(&cut);
+        let task = tokio::spawn(async move {
+            let mut client: Option<SocketAddr> = None;
+            let mut up = vec![0u8; 65536];
+            let mut down = vec![0u8; 65536];
+            loop {
+                tokio::select! {
+                    Ok((n, from)) = front.recv_from(&mut up) => {
+                        client = Some(from);
+                        if !is_cut.load(Ordering::SeqCst) {
+                            let _ = back.send(&up[..n]).await;
+                        }
+                    }
+                    Ok(n) = back.recv(&mut down) => {
+                        if let (Some(to), false) = (client, is_cut.load(Ordering::SeqCst)) {
+                            let _ = front.send_to(&down[..n], to).await;
+                        }
+                    }
+                }
+            }
+        });
+        Self { addr, cut, task }
+    }
+
+    fn cut(&self) {
+        self.cut.store(true, Ordering::SeqCst);
+    }
+
+    fn heal(&self) {
+        self.cut.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.task.abort();
     }
 }
 
@@ -138,6 +199,12 @@ async fn setup_pair_opts(opts: PairOpts) -> TestPair {
     let addr_a = transport_a.local_addr().unwrap();
     let addr_b = transport_b.local_addr().unwrap();
     let known_peers_b = scratch_known_peers();
+    let relay = if opts.via_relay {
+        Some(Relay::start(addr_b).await)
+    } else {
+        None
+    };
+    let addr_b_for_a = relay.as_ref().map_or(addr_b, |r| r.addr);
 
     let machine_id_a = MachineId::new();
     let machine_id_b = MachineId::new();
@@ -155,7 +222,7 @@ async fn setup_pair_opts(opts: PairOpts) -> TestPair {
         },
         screens: vec![ScreenConfig {
             name: "machine-b".to_string(),
-            address: Some(addr_b.to_string()),
+            address: Some(addr_b_for_a.to_string()),
             position: Position::Right,
             fingerprint: Some(cert_b.fingerprint.clone()),
         }],
@@ -269,6 +336,7 @@ async fn setup_pair_opts(opts: PairOpts) -> TestPair {
         shutdown_b,
         known_peers_b,
         fingerprint_a: cert_a.fingerprint.clone(),
+        relay,
         handle_a,
         handle_b,
     }
@@ -1801,6 +1869,136 @@ async fn test_absolute_cursor_position_crosses_and_is_not_forwarded() {
             .any(|e| matches!(e.event, InputEvent::MouseMoveAbsolute { .. })),
         "absolute positions must not be forwarded: {injected:?}"
     );
+
+    pair.shutdown().await;
+}
+
+// ---------------------------------------------------------------------------
+// Link loss: a peer that vanishes without saying goodbye
+// ---------------------------------------------------------------------------
+
+/// Hold `code` on A while A controls B, and wait until B has injected it.
+async fn hold_key_on_remote(pair: &TestPair, code: KeyCode) {
+    pair.feed_a
+        .send(key(code, ButtonState::Pressed))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if pair.emulation_b.injected_events().iter().any(|e| {
+                matches!(e.event, InputEvent::Key { code: c, state: ButtonState::Pressed } if c == code)
+            }) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("B should see the key pressed");
+}
+
+/// When the network between controller and controlled machine goes silent,
+/// both sides notice within a few seconds (not quinn's 30 s default): the
+/// controller ungrabs its devices and the controlled machine releases keys
+/// it was holding. When the network comes back, the configured side
+/// reconnects on its own.
+#[tokio::test]
+async fn test_link_loss_releases_input_and_reconnects() {
+    let mut pair = setup_pair_opts(PairOpts {
+        via_relay: true,
+        ..PairOpts::default()
+    })
+    .await;
+    drive_to_controlling(&mut pair).await;
+    wait_for_status(&mut pair.status_b, Duration::from_secs(5), |s| {
+        s.controlled_by.is_some()
+    })
+    .await
+    .expect("B controlled");
+    assert!(pair.grabbed_a.load(Ordering::SeqCst));
+    hold_key_on_remote(&pair, KeyCode::KeyQ).await;
+
+    let relay = pair.relay.as_ref().expect("relay");
+    relay.cut();
+    let cut_at = std::time::Instant::now();
+
+    // Idle timeout (4 s) plus slack for timers on a loaded CI machine; well
+    // under the 30 s this used to take.
+    let bound = Duration::from_secs(10);
+    wait_for_status(&mut pair.status_a, bound, |s| {
+        s.controlling.is_none() && s.session_count == 0
+    })
+    .await
+    .expect("A should drop the vanished peer and stop controlling it");
+    let a_noticed = cut_at.elapsed();
+    assert!(
+        !pair.grabbed_a.load(Ordering::SeqCst),
+        "A must give its devices back when the controlled peer vanishes"
+    );
+    wait_for_status(&mut pair.status_b, bound, |s| {
+        s.controlled_by.is_none() && s.session_count == 0
+    })
+    .await
+    .expect("B should drop the vanished controller");
+    assert!(
+        pair.emulation_b.injected_events().iter().any(|e| matches!(
+            e.event,
+            InputEvent::Key {
+                code: KeyCode::KeyQ,
+                state: ButtonState::Released
+            }
+        )),
+        "B must release keys held for a controller that vanished"
+    );
+    assert!(
+        a_noticed >= Duration::from_secs(2),
+        "a brief silence must not drop the link (noticed after {a_noticed:?})"
+    );
+
+    relay.heal();
+    wait_for_status(&mut pair.status_a, Duration::from_secs(15), |s| {
+        s.session_count == 1
+    })
+    .await
+    .expect("A should reconnect once the network is back");
+    wait_for_status(&mut pair.status_b, Duration::from_secs(5), |s| {
+        s.session_count == 1
+    })
+    .await
+    .expect("B should accept the reconnection");
+
+    // Control works again over the new connection, once the key held on A
+    // before the cut is let go (no hand-off happens while a key is down).
+    pair.feed_a
+        .send(key(KeyCode::KeyQ, ButtonState::Released))
+        .await
+        .unwrap();
+    drive_to_controlling(&mut pair).await;
+
+    pair.shutdown().await;
+}
+
+/// A short outage (shorter than the idle timeout) keeps the session and the
+/// hand-off: no disconnect, no lost control.
+#[tokio::test]
+async fn test_brief_link_blip_keeps_session() {
+    let mut pair = setup_pair_opts(PairOpts {
+        via_relay: true,
+        ..PairOpts::default()
+    })
+    .await;
+    drive_to_controlling(&mut pair).await;
+
+    let relay = pair.relay.as_ref().expect("relay");
+    relay.cut();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    relay.heal();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+
+    let a = pair.status_a.borrow().clone();
+    assert_eq!(a.session_count, 1, "session must survive a brief blip");
+    assert!(a.controlling.is_some(), "control must survive a brief blip");
+    assert!(pair.grabbed_a.load(Ordering::SeqCst));
 
     pair.shutdown().await;
 }

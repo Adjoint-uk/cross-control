@@ -53,6 +53,10 @@ pub struct PeerSession {
     pub initiated_by: MachineId,
     /// Liveness-ping bookkeeping used to derive the round-trip time.
     latency: LatencyTracker,
+    /// When we last received anything from the peer on its control or input
+    /// stream. A peer whose connection stays up but that stops answering
+    /// (a wedged daemon) is dropped once this is too old.
+    last_heard: Instant,
 }
 
 /// Tracks in-flight liveness pings and the most recent round-trip time for a
@@ -109,7 +113,18 @@ impl PeerSession {
             fingerprint,
             initiated_by: MachineId::default(),
             latency: LatencyTracker::default(),
+            last_heard: Instant::now(),
         }
+    }
+
+    /// Note that a message just arrived from the peer.
+    pub fn mark_heard(&mut self) {
+        self.last_heard = Instant::now();
+    }
+
+    /// How long since anything arrived from the peer.
+    pub fn silent_for(&self) -> Duration {
+        self.last_heard.elapsed()
     }
 
     /// Record that a liveness `Ping` with `seq` was just sent, so its `Pong`
