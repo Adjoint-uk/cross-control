@@ -78,7 +78,35 @@ and you can generate both files yourself:
 curl -fsSLO https://github.com/Adjoint-uk/cross-control/releases/download/v0.3.0/SHA256SUMS
 scripts/release/release.py homebrew --version 0.3.0 --sums SHA256SUMS > Formula/cross-control.rb
 scripts/release/release.py scoop --version 0.3.0 --sums SHA256SUMS > bucket/cross-control.json
-``` Versions with a pre-release
+scripts/release/release.py aur --version 0.3.0 --sums "$PWD/SHA256SUMS" --out "$PWD/packaging/aur"
+```
+
+### AUR (`cross-control-bin`)
+
+`packaging/aur/` holds the Arch Linux package: a `PKGBUILD` that installs the
+release archive's binary plus the udev rule and `uinput` loading from
+`packaging/linux/`, its `.SRCINFO`, and an install script that prints the
+`input` group step. `release.py aur` generates all three. Before publishing,
+the workflow builds and installs the package with `makepkg` in an Arch Linux
+container, against the local mirror, and checks that `.SRCINFO` matches
+`makepkg --printsrcinfo`. The pull request above updates `packaging/aur/` too.
+
+Publishing to the AUR needs an AUR account that maintains `cross-control-bin`:
+
+1. Create an account at [aur.archlinux.org](https://aur.archlinux.org) and
+   add an SSH public key to it.
+2. The first time, push the package by hand. This creates it on the AUR:
+
+   ```bash
+   git clone ssh://aur@aur.archlinux.org/cross-control-bin.git aur
+   cp packaging/aur/PKGBUILD packaging/aur/.SRCINFO packaging/aur/cross-control-bin.install aur/
+   cd aur && git add -A && git commit -m "cross-control 0.4.0" && git push
+   ```
+
+3. To publish later releases automatically, add the matching private key as
+   the repository secret `AUR_SSH_PRIVATE_KEY`. The workflow's last step then
+   pushes each stable release (not pre-releases) to the AUR. Without the
+   secret it skips that step, and you repeat step 2 with the new files. Versions with a pre-release
 suffix (`0.3.0-alpha.1`) are marked as pre-releases.
 
 `scripts/release/release.py version` (run in CI) fails if the version
