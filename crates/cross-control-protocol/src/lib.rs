@@ -10,6 +10,8 @@ pub mod tls;
 pub mod transport;
 pub mod wire;
 
-pub use connection::{MessageReceiver, MessageSender, PeerConnection, QueuedSender};
+pub use connection::{
+    MessageReceiver, MessageSender, PeerConnection, QueuedSender, VERSION_MISMATCH_REASON,
+};
 pub use error::ProtocolError;
 pub use transport::{Incoming, QuicTransport};

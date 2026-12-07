@@ -11,11 +11,11 @@ use cross_control_discovery::{
 };
 use cross_control_input::{InputCapture, InputEmulation};
 use cross_control_protocol::tls::normalize_fingerprint;
-use cross_control_protocol::{PeerConnection, QuicTransport};
+use cross_control_protocol::{PeerConnection, QuicTransport, VERSION_MISMATCH_REASON};
 use cross_control_types::{
     ButtonState, CapturedEvent, ClipboardFormat, ClipboardMessage, ControlMessage, DeviceInfo,
     DisplayLayout, InputEvent, InputMessage, KeyCode, MachineId, MouseButton, ScreenEdge,
-    ScreenGeometry, VirtualDeviceId,
+    ScreenGeometry, VirtualDeviceId, PROTOCOL_VERSION,
 };
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
@@ -23,7 +23,7 @@ use tracing::{debug, info, warn};
 use crate::config::Config;
 use crate::error::DaemonError;
 use crate::session::PeerSession;
-use crate::status::{status_file_path, PeerStatus, StatusSnapshot};
+use crate::status::{status_file_path, PeerStatus, RefusedPeer, StatusSnapshot};
 use crate::trust::{TrustError, TrustStore};
 
 /// How often the daemon pings each peer for latency and writes the status
@@ -179,6 +179,15 @@ pub enum DaemonEvent {
     /// A fully handshaked session is ready (from a background task). Boxed
     /// because `PeerSession` is much larger than the other variants.
     SessionReady { session: Box<PeerSession> },
+    /// A handshake was refused because the peer speaks an incompatible
+    /// protocol version (from a background task), for `status` to show.
+    PeerRefused {
+        address: SocketAddr,
+        /// The configured or discovered name, when we dialed the peer.
+        name: Option<String>,
+        /// The protocol version the peer speaks.
+        version: String,
+    },
     /// Shutdown signal.
     Shutdown,
 }
@@ -274,6 +283,9 @@ pub struct Daemon {
     /// Latest status snapshot, shared with the file-writer task that the CLI
     /// reads. Updated on peer, focus, and latency changes.
     status_snapshot: Arc<Mutex<StatusSnapshot>>,
+    /// Peers refused at the handshake for an incompatible protocol version,
+    /// by IP address, until a session from that address succeeds.
+    refused: HashMap<std::net::IpAddr, RefusedPeer>,
     /// Monotonic sequence for liveness pings.
     next_ping_seq: u64,
     /// Handle to the background task that persists the status snapshot, so it
@@ -391,6 +403,7 @@ impl Daemon {
             dialed_addrs: Arc::new(Mutex::new(HashSet::new())),
             clipboard: None,
             status_snapshot: Arc::new(Mutex::new(StatusSnapshot::default())),
+            refused: HashMap::new(),
             next_ping_seq: 0,
             status_writer: None,
             trust,
@@ -427,6 +440,12 @@ impl Daemon {
     /// sync — handy in headless tests.
     pub fn set_clipboard(&mut self, clipboard: Box<dyn ClipboardProvider>) {
         self.clipboard = Some(clipboard);
+    }
+
+    /// The status snapshot the CLI's `status` shows, shared with the daemon
+    /// (updated on every peer, focus or latency change).
+    pub fn status_snapshot(&self) -> Arc<Mutex<StatusSnapshot>> {
+        Arc::clone(&self.status_snapshot)
     }
 
     /// Get a status watch receiver for observing daemon state changes.
@@ -703,6 +722,7 @@ impl Daemon {
                 machine_id: s.machine_id.to_string(),
                 address: s.connection.remote_address().to_string(),
                 state: s.state.to_string(),
+                protocol: s.remote_version.map(|v| v.to_string()),
                 latency_ms: s
                     .last_rtt()
                     .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
@@ -714,6 +734,11 @@ impl Daemon {
             controlling: self.controlling.and_then(name_of),
             controlled_by: self.controlled_by.and_then(name_of),
             peers,
+            refused: {
+                let mut refused: Vec<RefusedPeer> = self.refused.values().cloned().collect();
+                refused.sort_by(|a, b| a.address.cmp(&b.address));
+                refused
+            },
         };
         if let Ok(mut snap) = self.status_snapshot.lock() {
             *snap = snapshot;
@@ -757,7 +782,28 @@ impl Daemon {
                 }
             }
             DaemonEvent::SessionReady { session } => {
+                self.refused
+                    .remove(&session.connection.remote_address().ip());
                 self.handle_session_ready(*session).await;
+            }
+            DaemonEvent::PeerRefused {
+                address,
+                name,
+                version,
+            } => {
+                let ip = address.ip();
+                // Keep a name learned from an earlier dial if this one is an
+                // inbound attempt that did not say who it was.
+                let name = name.or_else(|| self.refused.get(&ip).and_then(|r| r.name.clone()));
+                self.refused.insert(
+                    ip,
+                    RefusedPeer {
+                        name,
+                        address: address.to_string(),
+                        protocol: version,
+                        local_protocol: PROTOCOL_VERSION.to_string(),
+                    },
+                );
             }
             DaemonEvent::Shutdown => {
                 info!("shutting down");
@@ -1865,7 +1911,10 @@ fn spawn_inbound_handshake(
                     })
                     .await;
             }
-            Err(e) => warn!(remote = %remote, error = %e, "inbound handshake failed"),
+            Err(e) => {
+                warn!(remote = %remote, error = %e, "inbound handshake failed");
+                report_refusal(&ctx, remote, None, &e).await;
+            }
         }
     });
 }
@@ -1918,6 +1967,7 @@ fn spawn_outbound_handshake(
             }
             Err(e) => {
                 warn!(peer = %peer.name, address = %addr, error = %e, "outbound handshake failed");
+                report_refusal(&ctx, addr, Some(peer.name.clone()), &e).await;
                 release_dial(&dialed, addr);
                 false
             }
@@ -2057,14 +2107,38 @@ fn handshake_timed_out() -> DaemonError {
     )))
 }
 
+/// Tell the daemon about a handshake refused for an incompatible protocol
+/// version, so `status` can show it. Other failures are only logged.
+async fn report_refusal(
+    ctx: &HandshakeCtx,
+    address: SocketAddr,
+    name: Option<String>,
+    error: &DaemonError,
+) {
+    if let Some(version) = error.mismatched_version() {
+        let _ = ctx
+            .event_tx
+            .send(DaemonEvent::PeerRefused {
+                address,
+                name,
+                version: version.to_string(),
+            })
+            .await;
+    }
+}
+
 /// Close `conn` after a failed handshake, telling the peer why when it was
 /// refused authorization.
 fn close_failed(conn: &PeerConnection, error: &DaemonError) {
     let reason = match error {
-        DaemonError::Untrusted(_) => "not authorized",
-        _ => "handshake failed",
+        DaemonError::Untrusted(_) => "not authorized".to_string(),
+        // Say which version we speak, so the peer can name both in its error.
+        e if e.mismatched_version().is_some() => {
+            format!("{VERSION_MISMATCH_REASON}{PROTOCOL_VERSION}")
+        }
+        _ => "handshake failed".to_string(),
     };
-    conn.close_with_reason(reason);
+    conn.close_with_reason(&reason);
 }
 
 /// Responder handshake (accept bidi stream, read Hello, authorize, send

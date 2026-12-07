@@ -10,7 +10,10 @@ pub enum ProtocolError {
     #[error("handshake failed: {0}")]
     Handshake(String),
 
-    #[error("incompatible protocol version: remote {remote}, local {local}")]
+    #[error(
+        "incompatible protocol version: the peer speaks {remote}, this machine speaks {local}; \
+         install the same cross-control release on both machines"
+    )]
     VersionMismatch { remote: String, local: String },
 
     #[error("serialisation error: {0}")]

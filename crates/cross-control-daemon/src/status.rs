@@ -26,6 +26,11 @@ pub struct StatusSnapshot {
     pub controlled_by: Option<String>,
     /// Every peer we currently hold a session with.
     pub peers: Vec<PeerStatus>,
+    /// Peers refused at the handshake because they speak an incompatible
+    /// protocol version. Cleared once a session from the same address
+    /// succeeds.
+    #[serde(default)]
+    pub refused: Vec<RefusedPeer>,
 }
 
 /// Per-peer status line.
@@ -39,9 +44,25 @@ pub struct PeerStatus {
     pub address: String,
     /// Session state (`Idle`, `Controlling`, `Controlled`, …).
     pub state: String,
+    /// Protocol version the peer speaks (`major.minor`).
+    #[serde(default)]
+    pub protocol: Option<String>,
     /// Last measured round-trip time in milliseconds, if a ping has
     /// completed a full round trip yet.
     pub latency_ms: Option<u64>,
+}
+
+/// A peer refused for speaking an incompatible protocol version.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RefusedPeer {
+    /// The peer's name, when known (we dialed it by name).
+    pub name: Option<String>,
+    /// Remote socket address of the refused attempt.
+    pub address: String,
+    /// Protocol version the peer speaks.
+    pub protocol: String,
+    /// Protocol version this machine speaks.
+    pub local_protocol: String,
 }
 
 impl StatusSnapshot {
@@ -77,7 +98,14 @@ mod tests {
                 machine_id: "550e8400-e29b-41d4-a716-446655440000".to_string(),
                 address: "192.168.1.42:24800".to_string(),
                 state: "Controlling".to_string(),
+                protocol: Some("0.3".to_string()),
                 latency_ms: Some(3),
+            }],
+            refused: vec![RefusedPeer {
+                name: Some("old-laptop".to_string()),
+                address: "192.168.1.50:24800".to_string(),
+                protocol: "0.2".to_string(),
+                local_protocol: "0.3".to_string(),
             }],
         };
         let json = snap.to_json().unwrap();
@@ -86,6 +114,19 @@ mod tests {
         assert_eq!(back.controlling.as_deref(), Some("laptop-right"));
         assert_eq!(back.peers.len(), 1);
         assert_eq!(back.peers[0].latency_ms, Some(3));
+        assert_eq!(back.peers[0].protocol.as_deref(), Some("0.3"));
+        assert_eq!(back.refused[0].protocol, "0.2");
+    }
+
+    #[test]
+    fn snapshot_from_an_older_daemon_still_parses() {
+        // Written by 0.4.0: no `protocol` per peer and no `refused` list.
+        let json = r#"{"name":"a","controlling":null,"controlled_by":null,
+            "peers":[{"name":"b","machine_id":"x","address":"1.2.3.4:1",
+            "state":"Idle","latency_ms":null}]}"#;
+        let snap = StatusSnapshot::from_json(json).unwrap();
+        assert!(snap.peers[0].protocol.is_none());
+        assert!(snap.refused.is_empty());
     }
 
     #[test]

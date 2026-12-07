@@ -63,10 +63,8 @@ Maximum message size: 1 MiB (1,048,576 bytes).
 
 ## Version Negotiation
 
-The `Hello`/`Welcome` exchange includes a `ProtocolVersion { major, minor }`. The daemon refuses a peer whose major version differs.
+The `Hello`/`Welcome` exchange includes a `ProtocolVersion { major, minor }`.
 
-Before 1.0 the major version is 0, and minor bumps (0.2, 0.3) have changed the wire format, so peers on different minor versions can pass this check and still fail to decode each other's messages. **Upgrade every machine together.** [ADR 0004](adr/0004-protocol-freeze.md) records how this becomes real negotiation at 1.0.
-
-`layout` is a `DisplayLayout { monitors: Vec<ScreenGeometry> }` — a machine's full monitor arrangement. A single-monitor machine sends one entry; edge detection runs against the union bounding box of all monitors.
+Before 1.0 the major version is 0, and every minor bump (0.2, 0.3) has changed the wire format, so 0.x peers must match **exactly**, major and minor. A responder that receives a `Hello` with another version does not answer: it closes the connection with the reason `protocol version mismatch; peer speaks <its version>`, so the dialing side can report both versions. A dialer that receives a `Welcome` with another version closes the same way. Both sides log the refusal, and `cross-control status` and `doctor` list the refused peer. (Up to 0.4.0 only the major version was compared, so mismatched peers connected and then failed to decode each other's messages.) **Upgrade every machine together.** [ADR 0004](adr/0004-protocol-freeze.md) records how this becomes real negotiation at 1.0, where the major version alone decides.
 
 Current version: **0.3** (0.2 added `DisplayLayout`; 0.3 added `exit_edges`, edge-relative positions and `EnterReject`).

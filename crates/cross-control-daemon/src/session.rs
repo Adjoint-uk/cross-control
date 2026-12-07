@@ -32,6 +32,8 @@ pub struct PeerSession {
     pub machine_id: MachineId,
     pub name: String,
     pub remote_layout: DisplayLayout,
+    /// Protocol version the peer announced in its `Hello` or `Welcome`.
+    pub remote_version: Option<ProtocolVersion>,
     pub state: SessionState,
     /// Control messages, written by a background task so a slow peer
     /// cannot block the daemon.
@@ -102,6 +104,7 @@ impl PeerSession {
             machine_id: MachineId::default(),
             name: String::new(),
             remote_layout: DisplayLayout::default(),
+            remote_version: None,
             state: SessionState::Connected,
             control_tx: control_tx.into_queued(CONTROL_QUEUE),
             control_rx: Some(control_rx),
@@ -184,9 +187,20 @@ impl PeerSession {
             .control_rx
             .as_mut()
             .expect("control_rx must exist during handshake");
-        let welcome: ControlMessage = rx.recv().await?.ok_or_else(|| {
-            DaemonError::Protocol(cross_control_protocol::ProtocolError::StreamClosed)
-        })?;
+        let welcome = match rx.recv().await {
+            Ok(Some(msg)) => msg,
+            // A responder that refuses our version closes the connection and
+            // says which version it speaks; report that rather than a bare
+            // stream error.
+            other => {
+                if let Some(remote) = self.connection.refused_version() {
+                    return Err(version_mismatch(remote));
+                }
+                other?.ok_or(DaemonError::Protocol(
+                    cross_control_protocol::ProtocolError::StreamClosed,
+                ))?
+            }
+        };
 
         match welcome {
             ControlMessage::Welcome {
@@ -197,6 +211,7 @@ impl PeerSession {
             } => {
                 verify_version(version)?;
                 authorize(&name)?;
+                self.remote_version = Some(version);
                 self.machine_id = machine_id;
                 self.name.clone_from(&name);
                 self.remote_layout = layout;
@@ -243,6 +258,7 @@ impl PeerSession {
                 verify_version(version)?;
                 // Decide before revealing anything about ourselves.
                 authorize(&name)?;
+                self.remote_version = Some(version);
                 self.machine_id = machine_id;
                 self.initiated_by = machine_id;
                 self.name.clone_from(&name);
@@ -416,20 +432,62 @@ impl PeerSession {
 }
 
 fn verify_version(remote: ProtocolVersion) -> Result<(), DaemonError> {
-    if remote.major != PROTOCOL_VERSION.major {
-        return Err(DaemonError::Protocol(
-            cross_control_protocol::ProtocolError::VersionMismatch {
-                remote: remote.to_string(),
-                local: PROTOCOL_VERSION.to_string(),
-            },
-        ));
+    if compatible(PROTOCOL_VERSION, remote) {
+        Ok(())
+    } else {
+        Err(version_mismatch(remote.to_string()))
     }
-    Ok(())
+}
+
+/// Whether a peer speaking `remote` can talk to one speaking `local`.
+///
+/// Before 1.0 every minor version has changed the encoding of existing
+/// messages, so 0.x peers must match exactly; from 1.0 the major version
+/// decides (ADR 0004).
+fn compatible(local: ProtocolVersion, remote: ProtocolVersion) -> bool {
+    if local.major == 0 {
+        local == remote
+    } else {
+        local.major == remote.major
+    }
+}
+
+fn version_mismatch(remote: String) -> DaemonError {
+    DaemonError::Protocol(cross_control_protocol::ProtocolError::VersionMismatch {
+        remote,
+        local: PROTOCOL_VERSION.to_string(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn v(major: u16, minor: u16) -> ProtocolVersion {
+        ProtocolVersion { major, minor }
+    }
+
+    #[test]
+    fn zero_major_versions_must_match_exactly() {
+        assert!(compatible(v(0, 3), v(0, 3)));
+        assert!(!compatible(v(0, 3), v(0, 2)));
+        assert!(!compatible(v(0, 3), v(0, 4)));
+        assert!(!compatible(v(0, 3), v(1, 3)));
+    }
+
+    #[test]
+    fn from_one_the_major_version_decides() {
+        assert!(compatible(v(1, 0), v(1, 4)));
+        assert!(compatible(v(1, 4), v(1, 0)));
+        assert!(!compatible(v(1, 0), v(2, 0)));
+    }
+
+    #[test]
+    fn mismatch_error_names_both_versions() {
+        let msg = version_mismatch("0.2".to_string()).to_string();
+        assert!(msg.contains("0.2"), "{msg}");
+        assert!(msg.contains(&PROTOCOL_VERSION.to_string()), "{msg}");
+    }
 
     #[test]
     fn latency_records_round_trip() {

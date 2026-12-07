@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Machines on different protocol versions are refused clearly.** Before 1.0 every protocol minor version has changed the wire format, but only the major version was compared, so two machines on, say, 0.2 and 0.3 connected and then failed with decoding errors. Peers must now match the protocol version exactly while it is 0.x ([ADR 0004](docs/adr/0004-protocol-freeze.md)). The refusing machine tells the other which version it speaks, both sides log an error naming both versions, and `pair` says so instead of claiming the other machine does not trust this one. 0.5.0 speaks protocol 0.3, like 0.3.0 and 0.4.0, so it still works with them.
+
+### Added
+
+- **`status` shows each peer's protocol version**, and lists peers refused for speaking another version (`refused` in `--json`). **`doctor` reports this machine's protocol version**, and fails when the running daemon has refused a peer for its version.
+
 ## [0.4.0] - 2026-12-04
 
 A reliability release. Input is released within seconds when the other machine drops, Linux edge crossings follow the real pointer, clipboard sharing works on pure Wayland, and there are Homebrew, Scoop, `.deb` and `.rpm` packages. The Linux pointer fix is tested on CI but not yet on a physical two-machine setup.

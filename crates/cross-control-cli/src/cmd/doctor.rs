@@ -7,6 +7,8 @@ use std::net::UdpSocket;
 
 use cross_control_daemon::config::{Config, InputBackend};
 use cross_control_daemon::setup;
+use cross_control_daemon::status::{status_file_path, RefusedPeer, StatusSnapshot};
+use cross_control_types::PROTOCOL_VERSION;
 use serde::Serialize;
 use serde_json::json;
 
@@ -84,6 +86,7 @@ pub fn run(ctx: &Ctx) -> u8 {
     }
     checks.push(clipboard_check());
     checks.push(session_check());
+    checks.push(protocol_check(refused_peers().as_deref()));
 
     let failed = checks.iter().any(|c| c.status == Status::Fail);
     if ctx.json {
@@ -426,9 +429,57 @@ fn session_check() -> Check {
     }
 }
 
+/// Peers the running daemon refused for their protocol version, if it is
+/// running and has written a status snapshot.
+fn refused_peers() -> Option<Vec<RefusedPeer>> {
+    super::daemon::running_pid()?;
+    let json = std::fs::read_to_string(status_file_path()).ok()?;
+    Some(StatusSnapshot::from_json(&json).ok()?.refused)
+}
+
+fn protocol_check(refused: Option<&[RefusedPeer]>) -> Check {
+    let ours = format!(
+        "{PROTOCOL_VERSION} (cross-control {})",
+        env!("CARGO_PKG_VERSION")
+    );
+    match refused {
+        Some(refused) if !refused.is_empty() => {
+            let list = refused
+                .iter()
+                .map(|r| {
+                    let who = r.name.clone().unwrap_or_else(|| r.address.clone());
+                    format!("{who} speaks {}", r.protocol)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            Check::fail(
+                "protocol",
+                format!("this machine speaks {ours}; refused: {list}"),
+                "install the same cross-control release on every machine",
+            )
+        }
+        _ => Check::ok("protocol", ours),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protocol_check_fails_when_a_peer_was_refused() {
+        assert_eq!(protocol_check(None).status, Status::Ok);
+        assert_eq!(protocol_check(Some(&[])).status, Status::Ok);
+        let refused = [RefusedPeer {
+            name: Some("old".to_string()),
+            address: "10.1.1.1:24800".to_string(),
+            protocol: "0.2".to_string(),
+            local_protocol: PROTOCOL_VERSION.to_string(),
+        }];
+        let check = protocol_check(Some(&refused));
+        assert_eq!(check.status, Status::Fail);
+        assert!(check.detail.contains("old speaks 0.2"), "{}", check.detail);
+    }
 
     #[test]
     fn headless_backend_is_a_warning_not_a_failure() {

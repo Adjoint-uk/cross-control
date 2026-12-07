@@ -10,6 +10,12 @@ use tracing::trace;
 use crate::error::ProtocolError;
 use crate::wire::{decode_message, encode_payload, MAX_MESSAGE_SIZE};
 
+/// Start of the close reason sent when a peer is refused for speaking another
+/// protocol version. The refusing side's own version follows it, so the other
+/// side can name both versions in its error (see
+/// [`PeerConnection::refused_version`]).
+pub const VERSION_MISMATCH_REASON: &str = "protocol version mismatch; peer speaks ";
+
 /// A connection to a remote cross-control peer.
 #[derive(Clone)]
 pub struct PeerConnection {
@@ -30,6 +36,26 @@ impl PeerConnection {
     pub fn close_with_reason(&self, reason: &str) {
         self.connection
             .close(quinn::VarInt::from_u32(1), reason.as_bytes());
+    }
+
+    /// The reason the peer gave for closing the connection, if it closed it
+    /// with an application reason (see [`Self::close_with_reason`]).
+    pub fn close_reason(&self) -> Option<String> {
+        match self.connection.close_reason()? {
+            quinn::ConnectionError::ApplicationClosed(close) => {
+                Some(String::from_utf8_lossy(&close.reason).into_owned())
+            }
+            _ => None,
+        }
+    }
+
+    /// The protocol version the peer said it speaks, if it closed the
+    /// connection because ours differs.
+    pub fn refused_version(&self) -> Option<String> {
+        let reason = self.close_reason()?;
+        reason
+            .strip_prefix(VERSION_MISMATCH_REASON)
+            .map(str::to_string)
     }
 
     /// The SHA-256 fingerprint of the peer's TLS certificate, in display form
