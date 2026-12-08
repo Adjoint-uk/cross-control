@@ -16,5 +16,5 @@ pub mod trust;
 pub use config::Config;
 pub use daemon::{Daemon, DaemonEvent, DaemonStatus};
 pub use error::DaemonError;
-pub use status::{PeerStatus, StatusSnapshot};
+pub use status::{PeerStatus, RefusedPeer, StatusSnapshot};
 pub use trust::TrustStore;

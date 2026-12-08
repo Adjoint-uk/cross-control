@@ -8,6 +8,7 @@ use cross_control_daemon::config::InputBackend;
 use cross_control_daemon::control::{self, Endpoint, Request};
 use cross_control_daemon::status::{status_file_path, StatusSnapshot};
 use cross_control_daemon::{daemon::Daemon, setup};
+use cross_control_types::PROTOCOL_VERSION;
 use serde_json::json;
 
 use crate::exit;
@@ -201,7 +202,7 @@ async fn wait_for_shutdown_signal() {
 
 /// The running daemon's PID, if the PID file names a live process.
 /// A stale PID file is removed.
-fn running_pid() -> Option<u32> {
+pub(crate) fn running_pid() -> Option<u32> {
     let pid_path = setup::pid_file_path();
     let pid = std::fs::read_to_string(&pid_path)
         .ok()
@@ -251,6 +252,8 @@ pub fn status(ctx: &Ctx) -> u8 {
             "controlling": snapshot.as_ref().and_then(|s| s.controlling.clone()),
             "controlled_by": snapshot.as_ref().and_then(|s| s.controlled_by.clone()),
             "peers": snapshot.as_ref().map(|s| s.peers.clone()).unwrap_or_default(),
+            "refused": snapshot.as_ref().map(|s| s.refused.clone()).unwrap_or_default(),
+            "protocol": PROTOCOL_VERSION.to_string(),
         }));
         return code;
     }
@@ -275,23 +278,39 @@ pub fn status(ctx: &Ctx) -> u8 {
             Some(peers) if !peers.is_empty() => {
                 println!("Peers:   {} connected", peers.len());
                 println!();
-                print_peer_row("NAME", "STATE", "LATENCY", "ADDRESS");
+                print_peer_row("NAME", "STATE", "LATENCY", "PROTOCOL", "ADDRESS");
                 for peer in peers {
                     let latency = peer
                         .latency_ms
                         .map_or_else(|| "—".to_string(), |ms| format!("{ms} ms"));
-                    print_peer_row(&peer.name, &peer.state, &latency, &peer.address);
+                    let protocol = peer.protocol.as_deref().unwrap_or("—");
+                    print_peer_row(&peer.name, &peer.state, &latency, protocol, &peer.address);
                 }
             }
             _ => println!("Peers:   none connected"),
+        }
+        if let Some(refused) = snapshot.as_ref().map(|s| &s.refused) {
+            if !refused.is_empty() {
+                println!();
+                println!(
+                    "Refused: {} peer(s) speak another protocol version (this machine: {})",
+                    refused.len(),
+                    PROTOCOL_VERSION
+                );
+                for r in refused {
+                    let name = r.name.as_deref().unwrap_or("(unknown)");
+                    println!("  {name:<20} protocol {:<6} {}", r.protocol, r.address);
+                }
+                println!("Install the same cross-control release on every machine.");
+            }
         }
     }
     code
 }
 
 /// Print one aligned row of the peer table.
-fn print_peer_row(name: &str, state: &str, latency: &str, address: &str) {
-    println!("  {name:<20} {state:<10} {latency:<10} {address}");
+fn print_peer_row(name: &str, state: &str, latency: &str, protocol: &str, address: &str) {
+    println!("  {name:<20} {state:<12} {latency:<10} {protocol:<9} {address}");
 }
 
 /// Ask the running daemon to stop, and wait until it has. Exit code 3 if it

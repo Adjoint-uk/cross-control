@@ -1,0 +1,23 @@
+pkgbase = cross-control-bin
+	pkgdesc = Share one keyboard and mouse across Linux, Windows and macOS machines
+	pkgver = 0.4.0
+	pkgrel = 1
+	url = https://cross-control.adjoint.uk
+	install = cross-control-bin.install
+	arch = x86_64
+	arch = aarch64
+	license = MIT OR Apache-2.0
+	depends = gcc-libs
+	depends = glibc
+	provides = cross-control
+	conflicts = cross-control
+	source = 70-cross-control.rules::https://raw.githubusercontent.com/Adjoint-uk/cross-control/v0.4.0/packaging/linux/70-cross-control.rules
+	source = cross-control.conf::https://raw.githubusercontent.com/Adjoint-uk/cross-control/v0.4.0/packaging/linux/cross-control.conf
+	sha256sums = bf1bed502be9ad9cf46709461d45778f4f6b060757602d7ade3bff0589f588a9
+	sha256sums = cfc12b2a9e1ef36e4c8d12d5b949aa7b8af90a2814562ed82399b02e452bf41d
+	source_x86_64 = https://github.com/Adjoint-uk/cross-control/releases/download/v0.4.0/cross-control-0.4.0-x86_64-unknown-linux-gnu.tar.gz
+	sha256sums_x86_64 = 304d96930d41ce92f9f201dc328548bc129c2e9fd232be43f14ac1586c29a6b7
+	source_aarch64 = https://github.com/Adjoint-uk/cross-control/releases/download/v0.4.0/cross-control-0.4.0-aarch64-unknown-linux-gnu.tar.gz
+	sha256sums_aarch64 = a9a4a0c08440afd9d727b0aaf573dbbba2ee23d1af7a100473c168066a8167e1
+
+pkgname = cross-control-bin

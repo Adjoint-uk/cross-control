@@ -2168,3 +2168,157 @@ async fn test_pointer_outside_desktop_falls_back_to_deltas() {
 
     pair.shutdown().await;
 }
+
+/// A peer speaking another 0.x protocol version is refused at the handshake,
+/// is told which version we speak, and shows up as refused in the status
+/// snapshot.
+#[tokio::test]
+async fn test_peer_with_other_protocol_version_is_refused_clearly() {
+    use cross_control_types::{ControlMessage, DisplayLayout, ProtocolVersion, PROTOCOL_VERSION};
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let daemon_cert = cross_control_certgen::generate_certificate("localhost").unwrap();
+    let peer_cert = cross_control_certgen::generate_certificate("localhost").unwrap();
+    let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let transport = cross_control_protocol::QuicTransport::bind(
+        bind,
+        &daemon_cert.cert_pem,
+        &daemon_cert.key_pem,
+    )
+    .unwrap();
+    let addr = transport.local_addr().unwrap();
+    let config = Config {
+        identity: IdentityConfig {
+            name: "target".to_string(),
+            ..IdentityConfig::default()
+        },
+        screens: vec![ScreenConfig {
+            name: "old".to_string(),
+            address: None,
+            position: Position::Right,
+            fingerprint: Some(peer_cert.fingerprint.clone()),
+        }],
+        security: SecurityConfig {
+            trust_on_first_use: false,
+            known_peers: Some(scratch_known_peers()),
+        },
+        ..Config::default()
+    };
+    let (capture, _feed) = MockCapture::new();
+    let mut daemon = Daemon::new(
+        config,
+        MachineId::new(),
+        transport,
+        Box::new(capture),
+        Box::new(MockEmulation::new()),
+    );
+    let snapshot = daemon.status_snapshot();
+    let shutdown = daemon.event_sender();
+    let handle = tokio::spawn(async move {
+        let _ = daemon.run().await;
+    });
+
+    // A trusted peer that speaks an older minor version.
+    let older = ProtocolVersion {
+        major: PROTOCOL_VERSION.major,
+        minor: PROTOCOL_VERSION.minor - 1,
+    };
+    let client =
+        cross_control_protocol::QuicTransport::bind(bind, &peer_cert.cert_pem, &peer_cert.key_pem)
+            .unwrap();
+    let conn = client.connect(addr, "cross-control").await.unwrap();
+    let (mut tx, mut rx) = conn.open_control_stream().await.unwrap();
+    tx.send(&ControlMessage::Hello {
+        version: older,
+        machine_id: MachineId::new(),
+        name: "old".to_string(),
+        layout: DisplayLayout::single(1920, 1080),
+    })
+    .await
+    .unwrap();
+
+    // The daemon closes the connection instead of answering.
+    let reply = tokio::time::timeout(Duration::from_secs(5), rx.recv::<ControlMessage>())
+        .await
+        .expect("daemon should close the connection");
+    assert!(
+        !matches!(reply, Ok(Some(ControlMessage::Welcome { .. }))),
+        "a mismatched peer must not get a Welcome"
+    );
+    assert_eq!(
+        conn.refused_version().as_deref(),
+        Some(PROTOCOL_VERSION.to_string().as_str()),
+        "the close reason should name the daemon's version"
+    );
+
+    // And `status` lists it as refused.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let refused = snapshot.lock().unwrap().refused.clone();
+        if let Some(r) = refused.first() {
+            assert_eq!(r.protocol, older.to_string());
+            assert_eq!(r.local_protocol, PROTOCOL_VERSION.to_string());
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "refused peer never appeared in the status snapshot"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let _ = shutdown.send(DaemonEvent::Shutdown).await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
+}
+
+/// The dialing side of a refused handshake reports both versions, not a bare
+/// "stream closed".
+#[tokio::test]
+async fn test_initiator_reports_version_from_refusal() {
+    use cross_control_daemon::session::PeerSession;
+    use cross_control_types::{ControlMessage, DisplayLayout};
+
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let responder_cert = cross_control_certgen::generate_certificate("localhost").unwrap();
+    let client_cert = cross_control_certgen::generate_certificate("localhost").unwrap();
+    let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let responder = cross_control_protocol::QuicTransport::bind(
+        bind,
+        &responder_cert.cert_pem,
+        &responder_cert.key_pem,
+    )
+    .unwrap();
+    let addr = responder.local_addr().unwrap();
+    // A responder from the future: reads the Hello, then refuses it.
+    let server = tokio::spawn(async move {
+        let conn = responder.accept().await.unwrap();
+        let (_tx, mut rx) = conn.accept_control_stream().await.unwrap();
+        let _hello: Option<ControlMessage> = rx.recv().await.unwrap();
+        conn.close_with_reason(&format!(
+            "{}9.9",
+            cross_control_protocol::VERSION_MISMATCH_REASON
+        ));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    });
+
+    let client = cross_control_protocol::QuicTransport::bind(
+        bind,
+        &client_cert.cert_pem,
+        &client_cert.key_pem,
+    )
+    .unwrap();
+    let conn = client.connect(addr, "cross-control").await.unwrap();
+    let (tx, rx) = conn.open_control_stream().await.unwrap();
+    let mut session = PeerSession::new(conn, tx, rx);
+    let err = session
+        .handshake_initiator(
+            MachineId::new(),
+            "me",
+            &DisplayLayout::single(1920, 1080),
+            |_| Ok(()),
+        )
+        .await
+        .expect_err("handshake must fail");
+    assert_eq!(err.mismatched_version(), Some("9.9"), "{err}");
+    let _ = server.await;
+}

@@ -71,6 +71,12 @@ pub async fn run(ctx: &Ctx, address: &str, name: Option<String>, yes: bool) -> a
         .await
     {
         Ok(()) => Some(session.name.clone()),
+        Err(e) if e.mismatched_version().is_some() => {
+            let _ = session.disconnect();
+            return Err(
+                anyhow::Error::new(e).context(format!("cannot pair with the machine at {addr}"))
+            );
+        }
         Err(e) => {
             tracing::debug!(error = %e, "peer refused the handshake");
             None

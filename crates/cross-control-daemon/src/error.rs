@@ -31,3 +31,17 @@ pub enum DaemonError {
     #[error(transparent)]
     Other(#[from] anyhow::Error),
 }
+
+impl DaemonError {
+    /// The protocol version a peer speaks, if this error refused it for
+    /// speaking a version incompatible with ours.
+    pub fn mismatched_version(&self) -> Option<&str> {
+        match self {
+            Self::Protocol(cross_control_protocol::ProtocolError::VersionMismatch {
+                remote,
+                ..
+            }) => Some(remote),
+            _ => None,
+        }
+    }
+}

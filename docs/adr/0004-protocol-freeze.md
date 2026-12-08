@@ -59,5 +59,5 @@ What exists today ([docs/protocol.md](../protocol.md)):
 
 ## Follow-up work
 
-- Exact-match check while `major == 0` (small change in `session.rs` `verify_version`).
+- Exact-match check while `major == 0` (small change in `session.rs` `verify_version`). *Done for 0.5.0: refused peers are told our version in the close reason and listed by `status` and `doctor`.*
 - Codec decision, golden vectors, skippable unknown variants, ALPN change: one issue each, under the `v1.0.0` milestone.
