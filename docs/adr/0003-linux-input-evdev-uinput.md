@@ -60,3 +60,8 @@ The likely long-term standard, and the only route that avoids the `input` group.
 1. The InputCapture and RemoteDesktop portals ship in GNOME, KDE and wlroots-based desktops' stable releases, with a way to remember consent.
 2. A security review judges `input` group membership unacceptable for a target deployment (for example the clinical use case).
 3. Cursor drift cannot be fixed acceptably without a compositor-level position source.
+
+## Status of the revisit triggers (2026-12-08)
+
+Trigger 1 is partly met. InputCapture ships in GNOME 46+ and KDE Plasma 6.1+, but not in xdg-desktop-portal-wlr, and Hyprland's implementation is not yet released. For 0.5.0-beta this ADR stands unchanged. An optional InputCapture edge-detection source for GNOME and KDE is planned for 0.6.0 ([#46](https://github.com/Adjoint-uk/cross-control/issues/46)). Capture and injection would stay on evdev/uinput, and it would fall back to delta tracking where the portal is missing or consent is not given. That work amends this ADR.
+
