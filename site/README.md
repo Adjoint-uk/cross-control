@@ -8,25 +8,22 @@ inline, no build step, no external requests (CSP-locked). Edit it directly.
 
 ## Hosting — Cloudflare Pages
 
-The page is served from Cloudflare Pages, connected to this repository. It
-lives with the code so it stays in sync with what actually ships (a feature PR
-updates the page in the same change).
+The page is served from the Cloudflare Pages project `cross-control`
+(a Direct Upload project; it is not Git-connected). It lives with the code so
+it stays in sync with what actually ships (a feature PR updates the page in the
+same change).
 
-One-time setup in the Cloudflare dashboard (admin):
+Deploys run from GitHub Actions: `.github/workflows/site.yml` uploads `site/`
+(minus this README) on every push to `main` that touches `site/`, and can be
+run by hand from the Actions tab (**Website → Run workflow**). It needs two
+repository secrets: `CLOUDFLARE_API_TOKEN` (a token with *Cloudflare Pages:
+Edit*) and `CLOUDFLARE_ACCOUNT_ID`.
 
-1. **Workers & Pages → Create → Pages → Connect to Git** → pick
-   `Adjoint-uk/cross-control`.
-2. Build settings:
-   - Framework preset: **None**
-   - Build command: *(leave empty)*
-   - Build output directory: **`site`**
-   - Production branch: **`main`**
-3. **Custom domains → Set up a custom domain →** `cross-control.adjoint.uk`
-   (Cloudflare adds the DNS record automatically since adjoint.uk is on
-   Cloudflare).
+The custom domain `cross-control.adjoint.uk` is attached to the project, with a
+proxied CNAME to `cross-control.pages.dev` on the adjoint.uk zone.
 
-After that, every push to `main` redeploys automatically, and pull requests
-get preview URLs.
+To deploy by hand: `npx wrangler pages deploy site --project-name=cross-control --branch=main`
+with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set.
 
 ## Files
 
