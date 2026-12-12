@@ -7,11 +7,11 @@
   installs cross-control.exe and cross-controlw.exe with the bundled
   CrossControl PowerShell module, and runs `cross-control doctor`.
 
-    irm https://raw.githubusercontent.com/Adjoint-uk/cross-control/main/install.ps1 | iex
+    irm https://cross-control.adjoint.uk/install.ps1 | iex
 
   Or, to choose options:
 
-    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Adjoint-uk/cross-control/main/install.ps1))) -Version 0.4.0 -Autostart
+    & ([scriptblock]::Create((irm https://cross-control.adjoint.uk/install.ps1))) -Version 0.4.0 -Autostart
 
 .PARAMETER Version
   Version to install (default: the newest release).
