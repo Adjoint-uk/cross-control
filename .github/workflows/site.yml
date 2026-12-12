@@ -1,7 +1,10 @@
 name: Website
 
 # Deploys site/ to the Cloudflare Pages project "cross-control"
-# (https://cross-control.adjoint.uk) whenever it changes on main.
+# (https://cross-control.adjoint.uk) whenever it changes on main, with the
+# install scripts from the repo root, so that
+#   curl -fsSL https://cross-control.adjoint.uk/install.sh | bash
+# always serves main's install.sh (as does the raw.githubusercontent.com URL).
 # Needs repo secrets CLOUDFLARE_API_TOKEN (Pages: Edit) and CLOUDFLARE_ACCOUNT_ID.
 
 on:
@@ -9,6 +12,8 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "install.sh"
+      - "install.ps1"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 
@@ -29,6 +34,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/site"
           rsync -a --exclude README.md site/ "$RUNNER_TEMP/site/"
+          cp install.sh install.ps1 "$RUNNER_TEMP/site/"
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

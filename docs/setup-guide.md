@@ -22,7 +22,7 @@ and positions on the laptop.
 ### 1. Install (1 minute)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Adjoint-uk/cross-control/main/install.sh | bash
+curl -fsSL https://cross-control.adjoint.uk/install.sh | bash
 ```
 
 Or use a [package](#packages). If the installer or `doctor` tells you to join
@@ -156,7 +156,7 @@ If the cursor doesn't cross, or crosses at the wrong place, see
 ### Install script
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Adjoint-uk/cross-control/main/install.sh | bash
+curl -fsSL https://cross-control.adjoint.uk/install.sh | bash
 ```
 
 The script downloads the newest release, verifies it against the release's

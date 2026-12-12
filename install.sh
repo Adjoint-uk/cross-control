@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cross-control installer for Linux and macOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Adjoint-uk/cross-control/main/install.sh | bash
+#   curl -fsSL https://cross-control.adjoint.uk/install.sh | bash
 #
 # Downloads a release archive, checks it against the release's SHA256SUMS,
 # installs the binary, and runs `cross-control doctor` to show what (if

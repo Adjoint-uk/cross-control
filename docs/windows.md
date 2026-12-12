@@ -21,7 +21,7 @@ the checklist in [hardware-test.md](hardware-test.md).
 ## Setup
 
 ```powershell
-irm https://raw.githubusercontent.com/Adjoint-uk/cross-control/main/install.ps1 | iex
+irm https://cross-control.adjoint.uk/install.ps1 | iex
 cross-control identity
 ```
 

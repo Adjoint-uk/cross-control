@@ -56,7 +56,7 @@ The install script picks the right one, checks it against the release's
 checksums, and installs it to `~/.local/bin`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Adjoint-uk/cross-control/main/install.sh | bash
+curl -fsSL https://cross-control.adjoint.uk/install.sh | bash
 cross-control identity
 ```
 

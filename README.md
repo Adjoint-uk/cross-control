@@ -65,13 +65,13 @@ Other projects' columns come from their own READMEs and
 Linux and macOS:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Adjoint-uk/cross-control/main/install.sh | bash
+curl -fsSL https://cross-control.adjoint.uk/install.sh | bash
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/Adjoint-uk/cross-control/main/install.ps1 | iex
+irm https://cross-control.adjoint.uk/install.ps1 | iex
 ```
 
 Both download the newest release and verify its checksum. They install it
