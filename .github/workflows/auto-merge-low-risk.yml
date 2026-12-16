@@ -1,0 +1,137 @@
+# Auto-merge low-risk PRs (docs only) once the repo's other checks pass.
+# Rule: Adjoint-uk/adjoint-ops CLAUDE.md "Auto-merge for low-risk PRs"; decision: kb-adjoint business/auto-merge-low-risk-2026-12.md.
+#
+# Runs on pull_request_target, so this file and its allowlist always come from the default branch, never from the PR.
+# It never checks out or runs PR code: it reads the file list, the diff and check results through the API only.
+# A PR that touches anything outside the allowlist is left for Chris to review (the job passes and does nothing).
+name: auto-merge-low-risk
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # Extended regexes; a PR auto-merges only if EVERY changed path matches one of ALLOWED_PATHS and none of EXCLUDED_PATHS.
+  # Widening this list is a change for Chris to review. Never allow agent rules, workflows, infra, secrets,
+  # billing, legal text, or files that deploy to production.
+  ALLOWED_PATHS: |
+    (^|/)README\.md$
+    ^DESIGN\.md$
+    ^docs/.+\.md$
+  EXCLUDED_PATHS: |
+    (^|/)(CLAUDE|AGENTS)\.md$
+    ^\.github/
+    (^|/)(SECURITY|DISCLAIMER|LICENSE|CODE_OF_CONDUCT)(\.md)?$
+    ^site/
+    ^docs/adr/
+  # Only PRs opened by these accounts (Chris and the agents acting as him).
+  ALLOWED_AUTHORS: cptfinch
+  # Any of these labels stops auto-merge.
+  HOLD_LABELS: hold needs-review
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Decide whether this PR is low-risk
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+        run: |
+          set -euo pipefail
+          eligible=true
+          reason=""
+          if ! tr ' ' '\n' <<<"$ALLOWED_AUTHORS" | grep -qxF -- "$AUTHOR"; then eligible=false; reason="author $AUTHOR is not allowed"; fi
+          for l in $LABELS; do
+            if tr ' ' '\n' <<<"$HOLD_LABELS" | grep -qxF -- "$l"; then eligible=false; reason="label '$l' holds it"; fi
+          done
+          sed '/^\s*$/d; s/^\s*//' <<<"$ALLOWED_PATHS" > allowed.re
+          sed '/^\s*$/d; s/^\s*//' <<<"$EXCLUDED_PATHS" > excluded.re
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            if ! grep -qE -f allowed.re <<<"$f" || grep -qE -f excluded.re <<<"$f"; then
+              eligible=false; reason="${reason:+$reason; }$f is outside the low-risk paths"
+            fi
+          done < files.txt
+          echo "Changed files:"; cat files.txt
+          echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
+          if [ "$eligible" = true ]; then
+            echo "Low-risk: will auto-merge after the secret check and the other checks pass."
+          else
+            echo "Not auto-merged ($reason). Left for Chris to review." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Check the diff for secrets
+        if: steps.gate.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/pulls/$PR" -H "Accept: application/vnd.github.diff" > pr.diff
+          # Added lines only. Common token shapes; a hit fails the check and blocks the merge.
+          pattern='(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|sk-(ant-)?[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|hvs\.[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35})'
+          if grep -E '^\+' pr.diff | grep -v '^+++' | grep -qE "$pattern"; then
+            echo "Possible secret in the added lines. Not merging; remove it and rotate it." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Wait for the repo's other checks
+        if: steps.gate.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          sleep 20  # let other workflows register their check runs
+          for i in $(seq 1 90); do
+            gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+              --jq '.check_runs[] | select(.name != "auto-merge") | [.name, .status, (.conclusion // "")] | @tsv' > runs.tsv
+            if awk -F'\t' '$2=="completed" && $3!="success" && $3!="neutral" && $3!="skipped" {bad=1} END {exit !bad}' runs.tsv; then
+              echo "A check failed; not merging:"; cat runs.tsv
+              echo "Not auto-merged: another check failed." >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            if ! awk -F'\t' '$2!="completed" {p=1} END {exit !p}' runs.tsv; then
+              echo "All other checks passed:"; cat runs.tsv; exit 0
+            fi
+            sleep 20
+          done
+          echo "Other checks did not finish in 30 minutes; not merging." | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Merge
+        if: steps.gate.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # sha pins the merge to the commit that was checked; a newer push re-runs this job instead.
+          gh api -X PUT "repos/$REPO/pulls/$PR/merge" -f merge_method=squash -f sha="$SHA"
+          gh api -X POST "repos/$REPO/issues/$PR/labels" -f "labels[]=auto-merged" >/dev/null || true
+          echo "Auto-merged as low-risk. Review in batch: label auto-merged." >> "$GITHUB_STEP_SUMMARY"
