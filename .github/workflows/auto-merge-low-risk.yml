@@ -1,4 +1,5 @@
-# Auto-merge low-risk PRs (docs only) once the repo's other checks pass.
+# Auto-merge low-risk PRs (docs, and source and tests once CI has passed) once the repo's other checks pass.
+# Code paths widened 17 Dec 2026 (Chris, Adjoint-ops: product repos auto-merge code once CI passes).
 # Rule: Adjoint-uk/adjoint-ops CLAUDE.md "Auto-merge for low-risk PRs"; decision: kb-adjoint business/auto-merge-low-risk-2026-12.md.
 #
 # Runs on pull_request_target, so this file and its allowlist always come from the default branch, never from the PR.
@@ -27,12 +28,19 @@ env:
     (^|/)README\.md$
     ^DESIGN\.md$
     ^docs/.+\.md$
+    ^crates/.+\.rs$
+    ^examples/.+\.rs$
+    ^CHANGELOG\.md$
   EXCLUDED_PATHS: |
     (^|/)(CLAUDE|AGENTS)\.md$
     ^\.github/
     (^|/)(SECURITY|DISCLAIMER|LICENSE|CODE_OF_CONDUCT)(\.md)?$
     ^site/
     ^docs/adr/
+    (^|/)build\.rs$
+  # A PR merges only if at least one check run whose name matches this regex ran and succeeded,
+  # so code never merges untested if CI fails to start.
+  REQUIRED_CHECK: '^Build & Test \(ubuntu'
   # Only PRs opened by these accounts (Chris and the agents acting as him).
   ALLOWED_AUTHORS: cptfinch
   # Any of these labels stops auto-merge.
@@ -115,6 +123,12 @@ jobs:
               exit 1
             fi
             if ! awk -F'\t' '$2!="completed" {p=1} END {exit !p}' runs.tsv; then
+              if ! awk -F'\t' -v re="$REQUIRED_CHECK" '$1 ~ re && $3=="success" {ok=1} END {exit !ok}' runs.tsv; then
+                if [ "$i" -lt 6 ]; then sleep 20; continue; fi
+                echo "No successful check matching '$REQUIRED_CHECK'; not merging:"; cat runs.tsv
+                echo "Not auto-merged: the required CI check did not run or pass." >> "$GITHUB_STEP_SUMMARY"
+                exit 1
+              fi
               echo "All other checks passed:"; cat runs.tsv; exit 0
             fi
             sleep 20
