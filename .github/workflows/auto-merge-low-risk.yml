@@ -176,6 +176,18 @@ jobs:
         run: |
           set -euo pipefail
           # sha pins the merge to the commit that was checked; a newer push re-runs this job instead.
-          gh api -X PUT "repos/$REPO/pulls/$PR/merge" -f merge_method=squash -f sha="$SHA"
+          # Retry: when another PR merges first, GitHub answers 405 "Base branch was modified" for a moment.
+          for attempt in 1 2 3 4; do
+            if gh api -X PUT "repos/$REPO/pulls/$PR/merge" -f merge_method=squash -f sha="$SHA"; then break; fi
+            if [ "$attempt" -eq 4 ]; then echo "Merge failed after 4 tries." | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+            sleep 15
+          done
           gh api -X POST "repos/$REPO/issues/$PR/labels" -f "labels[]=auto-merged" >/dev/null || true
           echo "Auto-merged as low-risk. Review in batch: label auto-merged." >> "$GITHUB_STEP_SUMMARY"
+          # A merge made with the Actions token does not fire "Closes #N", so close those issues here.
+          gh api "repos/$REPO/pulls/$PR" --jq '.body // ""' \
+            | grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' | grep -oE '[0-9]+$' | sort -u \
+            | while read -r n; do
+                gh api -X PATCH "repos/$REPO/issues/$n" -f state=closed -f state_reason=completed >/dev/null \
+                  && gh api "repos/$REPO/issues/$n/comments" -f body="Closed by #$PR (auto-merged)." >/dev/null || true
+              done || true  # no closing keyword is fine
