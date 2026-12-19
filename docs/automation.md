@@ -86,8 +86,12 @@ is invalid or missing; suitable for Ansible's `template: validate:`
 
 Checks that the machine is ready (input devices and permissions, uinput,
 config, identity, trust versus layout, UDP port, clipboard) and prints a fix
-for each problem. `--json` gives `{"ok": bool, "checks": [...]}`; exit code
-1 if any check failed (warnings pass). Useful as a post-deployment assertion.
+for each problem. `--json` gives `{"ok": bool, "input_capture_portal": ..., "checks": [...]}`; exit code
+1 if any check failed (warnings pass). On Linux under Wayland, `doctor` also
+reports, for information only, whether the desktop offers the
+`org.freedesktop.portal.InputCapture` portal (via `gdbus introspect`):
+`input_capture_portal` is `"available"`, `"not_available"` or `"unknown"`
+(no `gdbus` or no session bus), and `null` elsewhere. It never fails. Useful as a post-deployment assertion.
 
 ### `status`
 
