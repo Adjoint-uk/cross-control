@@ -123,7 +123,8 @@ jobs:
               exit 1
             fi
             if ! awk -F'\t' '$2!="completed" {p=1} END {exit !p}' runs.tsv; then
-              if ! awk -F'\t' -v re="$REQUIRED_CHECK" '$1 ~ re && $3=="success" {ok=1} END {exit !ok}' runs.tsv; then
+              # Read the regex through ENVIRON, not awk -v: -v processes backslash escapes, so "\(" reached awk as "(" and no check matched (openrt PRs 12, 13).
+              if ! awk -F'\t' '$1 ~ ENVIRON["REQUIRED_CHECK"] && $3=="success" {ok=1} END {exit !ok}' runs.tsv; then
                 if [ "$i" -lt 6 ]; then sleep 20; continue; fi
                 echo "No successful check matching '$REQUIRED_CHECK'; not merging:"; cat runs.tsv
                 echo "Not auto-merged: the required CI check did not run or pass." >> "$GITHUB_STEP_SUMMARY"
