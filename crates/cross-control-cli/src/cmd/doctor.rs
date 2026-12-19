@@ -88,9 +88,18 @@ pub fn run(ctx: &Ctx) -> u8 {
     checks.push(session_check());
     checks.push(protocol_check(refused_peers().as_deref()));
 
+    let portal = input_capture_portal();
+    if let Some(availability) = portal {
+        checks.push(portal_check(availability));
+    }
+
     let failed = checks.iter().any(|c| c.status == Status::Fail);
     if ctx.json {
-        Ctx::print_json(&json!({ "ok": !failed, "checks": checks }));
+        Ctx::print_json(&json!({
+            "ok": !failed,
+            "input_capture_portal": portal.map(PortalAvailability::as_str),
+            "checks": checks,
+        }));
     } else {
         for check in &checks {
             let mark = match check.status {
@@ -420,6 +429,108 @@ fn clipboard_check() -> Check {
     }
 }
 
+/// Whether the desktop offers the `InputCapture` portal. Information only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+enum PortalAvailability {
+    Available,
+    NotAvailable,
+    Unknown,
+}
+
+impl PortalAvailability {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Available => "available",
+            Self::NotAvailable => "not_available",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Classify the output of `gdbus introspect` on the desktop portal object.
+/// Output with no `interface` lines at all is not introspection data, so it
+/// is "unknown" rather than "not available".
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn parse_portal_introspection(output: &str) -> PortalAvailability {
+    let mut saw_interface = false;
+    for line in output.lines() {
+        if let Some(name) = line.trim().strip_prefix("interface ") {
+            saw_interface = true;
+            let name = name.trim_end_matches('{').trim();
+            if name == "org.freedesktop.portal.InputCapture" {
+                return PortalAvailability::Available;
+            }
+        }
+    }
+    if saw_interface {
+        PortalAvailability::NotAvailable
+    } else {
+        PortalAvailability::Unknown
+    }
+}
+
+/// `None` when not applicable (not Linux/Wayland). Missing `gdbus`, no session
+/// bus or a hung call all give `Unknown`, never an error.
+#[cfg(target_os = "linux")]
+fn input_capture_portal() -> Option<PortalAvailability> {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    if std::env::var("XDG_SESSION_TYPE").ok()?.as_str() != "wayland" {
+        return None;
+    }
+    let Ok(mut child) = Command::new("gdbus")
+        .args([
+            "introspect",
+            "--session",
+            "--dest",
+            "org.freedesktop.portal.Desktop",
+            "--object-path",
+            "/org/freedesktop/portal/desktop",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return Some(PortalAvailability::Unknown);
+    };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) | Err(_) => return Some(PortalAvailability::Unknown),
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Some(PortalAvailability::Unknown);
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+    let mut out = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        use std::io::Read;
+        let _ = stdout.read_to_string(&mut out);
+    }
+    Some(parse_portal_introspection(&out))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn input_capture_portal() -> Option<PortalAvailability> {
+    None
+}
+
+fn portal_check(availability: PortalAvailability) -> Check {
+    let detail = match availability {
+        PortalAvailability::Available => "InputCapture portal available (information only)",
+        PortalAvailability::NotAvailable => "InputCapture portal not available (information only)",
+        PortalAvailability::Unknown => "InputCapture portal: can't tell (information only)",
+    };
+    Check::ok("portal", detail)
+}
+
 fn session_check() -> Check {
     let kind = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
     match kind.as_str() {
@@ -479,6 +590,25 @@ mod tests {
         let check = protocol_check(Some(&refused));
         assert_eq!(check.status, Status::Fail);
         assert!(check.detail.contains("old speaks 0.2"), "{}", check.detail);
+    }
+
+    #[test]
+    fn portal_introspection_is_classified() {
+        let present = "node /org/freedesktop/portal/desktop {\n  interface org.freedesktop.portal.Settings {\n  };\n  interface org.freedesktop.portal.InputCapture {\n  };\n};\n";
+        let absent = "node /org/freedesktop/portal/desktop {\n  interface org.freedesktop.portal.Settings {\n  };\n};\n";
+        assert_eq!(
+            parse_portal_introspection(present),
+            PortalAvailability::Available
+        );
+        assert_eq!(
+            parse_portal_introspection(absent),
+            PortalAvailability::NotAvailable
+        );
+        assert_eq!(
+            parse_portal_introspection("Error: no such name\n\x00junk"),
+            PortalAvailability::Unknown
+        );
+        assert_eq!(parse_portal_introspection(""), PortalAvailability::Unknown);
     }
 
     #[test]
