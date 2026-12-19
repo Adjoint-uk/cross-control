@@ -117,12 +117,13 @@ Combines the ADR 0002 table and its 2026-11 revisions.
 ## Local permissions
 
 - **Secret files.** `setup.rs` writes private files atomically with mode
-  `0600` and creates private directories `0700` on Unix; a private key found
+  `0600` and creates private directories `0700` on Unix (only when it creates them: an existing directory keeps its mode); a private key found
   readable by others is tightened to `0600` with a warning (`write_private_file`,
   `create_private_dir`, `restrict_to_owner`). `known_peers` is written `0600`
   (ADR 0002 amendment; test in `trust.rs`).
-- **Control socket (Unix).** The daemon binds a Unix socket in a `0700`
-  directory and sets the socket to `0600`, so only the owning user can
+- **Control socket (Unix).** The daemon binds a Unix socket in its runtime
+  directory (created `0700` if missing; an existing directory keeps its mode)
+  and sets the socket to `0600`, so only the owning user can
   control the daemon (`crates/cross-control-daemon/src/control.rs`). Requests
   are limited to 4096 bytes (`MAX_REQUEST`).
 - **Control pipe (Windows).** The named pipe is created with
@@ -188,7 +189,8 @@ confirm.
 
 1. **First contact is only as strong as the user's check.** `pair` shows the
    fingerprint but cannot verify it; there is no short authentication string
-   or QR/pairing code (ADR 0002 "Negative").
+   or QR/pairing code; the user confirms the fingerprint ssh-style
+   (`confirm` in `crates/cross-control-cli/src/cmd/pair.rs`).
 2. **No revocation or rotation tooling.** Revocation is per machine
    (`trust remove`; pins in `config.toml` are edited by hand); certificate
    rotation is manual (ADR 0002).
