@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Extended regexes; a PR auto-merges only if EVERY changed path matches one of ALLOWED_PATHS and none of EXCLUDED_PATHS.
+  # Extended regexes; a PR auto-merges only if EVERY changed path matches one of ALLOWED_PATHS and none has a code owner in .github/CODEOWNERS.
   # Widening this list is a change for Chris to review. Never allow agent rules, workflows, infra, secrets,
   # billing, legal text, or files that deploy to production.
   ALLOWED_PATHS: |
@@ -31,13 +31,8 @@ env:
     ^crates/.+\.rs$
     ^examples/.+\.rs$
     ^CHANGELOG\.md$
-  EXCLUDED_PATHS: |
-    (^|/)(CLAUDE|AGENTS)\.md$
-    ^\.github/
-    (^|/)(SECURITY|DISCLAIMER|LICENSE|CODE_OF_CONDUCT)(\.md)?$
-    ^site/
-    ^docs/adr/
-    (^|/)build\.rs$
+  # The gate list (paths only Chris merges) is .github/CODEOWNERS: every path with an owner there waits for him.
+  # It is read from the base branch, never from the PR, and it sits under .github/, so it guards itself.
   # A PR merges only if at least one check run whose name matches this regex ran and succeeded,
   # so code never merges untested if CI fails to start.
   REQUIRED_CHECK: '^Build & Test \(ubuntu'
@@ -62,6 +57,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
         run: |
           set -euo pipefail
@@ -72,15 +68,48 @@ jobs:
             if tr ' ' '\n' <<<"$HOLD_LABELS" | grep -qxF -- "$l"; then eligible=false; reason="label '$l' holds it"; fi
           done
           sed '/^\s*$/d; s/^\s*//' <<<"$ALLOWED_PATHS" > allowed.re
-          sed '/^\s*$/d; s/^\s*//' <<<"$EXCLUDED_PATHS" > excluded.re
+          # Gate list from the base branch. No readable CODEOWNERS: nothing auto-merges (fail closed).
+          if ! gh api "repos/$REPO/contents/.github/CODEOWNERS?ref=$BASE_SHA" -H "Accept: application/vnd.github.raw" > codeowners; then
+            eligible=false; reason="${reason:+$reason; }no .github/CODEOWNERS on the base branch"; : > codeowners
+          fi
           gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
             --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
           while IFS= read -r f; do
             [ -z "$f" ] && continue
-            if ! grep -qE -f allowed.re <<<"$f" || grep -qE -f excluded.re <<<"$f"; then
+            if ! grep -qE -f allowed.re <<<"$f"; then
               eligible=false; reason="${reason:+$reason; }$f is outside the low-risk paths"
             fi
           done < files.txt
+          # Changed paths that have a code owner (CODEOWNERS rules: last match wins, a pattern with no owner clears it).
+          python3 -I - codeowners files.txt > owned.txt <<'PY'
+          import re, sys
+          def rx(p):
+              anchored = p.startswith('/') or '/' in p.rstrip('/')
+              dir_only = p.endswith('/')
+              p = p.strip('/')
+              out, i = '', 0
+              while i < len(p):
+                  if p.startswith('**/', i): out += '(?:.*/)?'; i += 3
+                  elif p.startswith('**', i): out += '.*'; i += 2
+                  elif p[i] == '*': out += '[^/]*'; i += 1
+                  elif p[i] == '?': out += '[^/]'; i += 1
+                  else: out += re.escape(p[i]); i += 1
+              tail = '/.+' if dir_only else ('' if p.endswith('*') else '(?:/.+)?')
+              return re.compile(('^' if anchored else '^(?:.*/)?') + out + tail + '$')
+          rules = []
+          for line in open(sys.argv[1]):
+              parts = line.split('#', 1)[0].split()
+              if parts: rules.append((rx(parts[0]), parts[1:]))
+          if not rules: sys.exit('CODEOWNERS has no rules: refusing to auto-merge')
+          for f in open(sys.argv[2]).read().split('\n'):
+              owners = []
+              for r, o in rules:
+                  if r.match(f): owners = o
+              if f and owners: print(f)
+          PY
+          while IFS= read -r f; do
+            eligible=false; reason="${reason:+$reason; }$f is on the gate list (.github/CODEOWNERS)"
+          done < owned.txt
           echo "Changed files:"; cat files.txt
           echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
           if [ "$eligible" = true ]; then
