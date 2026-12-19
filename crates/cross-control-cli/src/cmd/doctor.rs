@@ -431,6 +431,7 @@ fn clipboard_check() -> Check {
 
 /// Whether the desktop offers the `InputCapture` portal. Information only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 enum PortalAvailability {
     Available,
     NotAvailable,
@@ -450,6 +451,7 @@ impl PortalAvailability {
 /// Classify the output of `gdbus introspect` on the desktop portal object.
 /// Output with no `interface` lines at all is not introspection data, so it
 /// is "unknown" rather than "not available".
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn parse_portal_introspection(output: &str) -> PortalAvailability {
     let mut saw_interface = false;
     for line in output.lines() {
