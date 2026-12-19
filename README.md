@@ -312,7 +312,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines.
 
 ## Security
 
-See [SECURITY.md](SECURITY.md) for the security policy and reporting vulnerabilities.
+See [SECURITY.md](SECURITY.md) for the security policy and reporting vulnerabilities, and
+[docs/security-model.md](docs/security-model.md) for the security model: what is protected,
+what is not, and the known gaps.
 
 ## License
 
