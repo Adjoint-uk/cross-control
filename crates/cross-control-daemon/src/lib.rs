@@ -6,6 +6,7 @@
 pub mod config;
 pub mod control;
 pub mod daemon;
+pub mod edge;
 pub mod error;
 pub mod session;
 pub mod setup;
