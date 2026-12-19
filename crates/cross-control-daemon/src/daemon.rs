@@ -21,6 +21,7 @@ use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 
 use crate::config::Config;
+use crate::edge::{default_edge_source, EdgeSource};
 use crate::error::DaemonError;
 use crate::session::PeerSession;
 use crate::status::{status_file_path, PeerStatus, RefusedPeer, StatusSnapshot};
@@ -129,7 +130,7 @@ fn scale_along_edge(position: u32, source_len: u32, target_len: u32) -> u32 {
 }
 
 /// The last pixel on each axis of `screen` (inclusive).
-fn screen_max(screen: &ScreenGeometry) -> (i32, i32) {
+pub(crate) fn screen_max(screen: &ScreenGeometry) -> (i32, i32) {
     let last = |origin: i32, len: u32| {
         origin
             .saturating_add(i32::try_from(len).unwrap_or(i32::MAX))
@@ -141,7 +142,7 @@ fn screen_max(screen: &ScreenGeometry) -> (i32, i32) {
 
 /// Clamp a point to `screen`, which may start anywhere (multi-monitor layouts
 /// can have negative origins).
-fn clamp_point(screen: &ScreenGeometry, x: i32, y: i32) -> (i32, i32) {
+pub(crate) fn clamp_point(screen: &ScreenGeometry, x: i32, y: i32) -> (i32, i32) {
     let (x1, y1) = screen_max(screen);
     (x.clamp(screen.x, x1), y.clamp(screen.y, y1))
 }
@@ -235,9 +236,8 @@ pub struct Daemon {
     /// [`Daemon::sync_cursor_from_pointer`] and [`Daemon::warp_pointer_to_cursor`]).
     cursor_x: i32,
     cursor_y: i32,
-    /// Set once we have warned that the real pointer lies outside the
-    /// configured desktop (so its position is ignored).
-    pointer_outside_warned: bool,
+    /// Turns local motion into a cursor position for edge detection.
+    edge_source: Box<dyn EdgeSource>,
     /// Which peer we are currently controlling, if any.
     controlling: Option<MachineId>,
     /// Which peer is currently controlling us, if any.
@@ -376,7 +376,7 @@ impl Daemon {
         Self {
             cursor_x,
             cursor_y,
-            pointer_outside_warned: false,
+            edge_source: default_edge_source(),
             config,
             machine_id,
             layout,
@@ -1040,16 +1040,22 @@ impl Daemon {
         // Track the virtual cursor for barrier detection: the real pointer
         // when the backend can read it, else relative motion (evdev), or the
         // real cursor's absolute position (Windows).
-        let moved = match &captured.event {
-            InputEvent::MouseMove { dx, dy } => {
-                self.track_local_motion(*dx, *dy).await;
-                true
-            }
-            InputEvent::MouseMoveAbsolute { x, y } => {
-                self.place_cursor_fraction(*x, *y);
-                true
-            }
-            _ => false,
+        let real_pointer = if matches!(captured.event, InputEvent::MouseMove { .. }) {
+            self.emulation.pointer_position().await
+        } else {
+            None
+        };
+        let moved = self.edge_source.local_motion(
+            &self.screen,
+            (self.cursor_x, self.cursor_y),
+            &captured.event,
+            real_pointer,
+        );
+        let moved = if let Some((x, y)) = moved {
+            (self.cursor_x, self.cursor_y) = (x, y);
+            true
+        } else {
+            false
         };
         if moved {
             if let Some((peer_id, edge, position)) = self.check_barrier_crossing() {
@@ -1058,50 +1064,27 @@ impl Daemon {
         }
     }
 
-    /// Follow a local relative move.
-    ///
-    /// Raw evdev deltas lack the pointer acceleration the window system
-    /// applies, so summing them drifts from the real pointer. When the real
-    /// pointer can be read, take it as is: the window system reads the same
-    /// device, so it has applied this move or is about to, and adding the
-    /// delta could count it twice and cross before the pointer reaches the
-    /// edge. Reading it a move late at worst means one more nudge against
-    /// the edge. Otherwise fall back to the deltas.
-    async fn track_local_motion(&mut self, dx: i32, dy: i32) {
-        if !self.sync_cursor_from_pointer().await {
-            self.move_cursor(dx, dy);
-        }
-    }
-
     /// Follow a relative move from the controlling peer, before injecting
-    /// it: start from where the real pointer is (it includes the local
-    /// acceleration of earlier injected moves), then add this move, which
-    /// has not been injected yet.
+    /// it.
     async fn track_injected_motion(&mut self, dx: i32, dy: i32) {
-        self.sync_cursor_from_pointer().await;
-        self.move_cursor(dx, dy);
+        let real_pointer = self.emulation.pointer_position().await;
+        let (x, y) = self.edge_source.injected_motion(
+            &self.screen,
+            (self.cursor_x, self.cursor_y),
+            dx,
+            dy,
+            real_pointer,
+        );
+        (self.cursor_x, self.cursor_y) = (x, y);
     }
 
     /// Set the virtual cursor to the real pointer, if the backend can read
     /// it and it lies on our desktop. Returns whether it did.
     async fn sync_cursor_from_pointer(&mut self) -> bool {
-        let Some((x, y)) = self.emulation.pointer_position().await else {
+        let real_pointer = self.emulation.pointer_position().await;
+        let Some((x, y)) = self.edge_source.sync(&self.screen, real_pointer) else {
             return false;
         };
-        if clamp_point(&self.screen, x, y) != (x, y) {
-            // The configured layout does not match the display; trusting the
-            // pointer would park the cursor on an edge. Keep dead reckoning.
-            if !self.pointer_outside_warned {
-                self.pointer_outside_warned = true;
-                warn!(
-                    x,
-                    y,
-                    desktop = ?self.screen,
-                    "the real pointer is outside the configured desktop; check [[monitors]] / screen_width / screen_height. Using relative motion for edge detection"
-                );
-            }
-            return false;
-        }
         (self.cursor_x, self.cursor_y) = (x, y);
         true
     }
@@ -1117,28 +1100,6 @@ impl Daemon {
             Ok(false) => {}
             Err(e) => debug!(error = %e, "failed to warp pointer"),
         }
-    }
-
-    /// Put the virtual cursor at a fraction (0.0..=1.0) of the desktop on
-    /// each axis; 1.0 is the last pixel, so the edges map exactly.
-    fn place_cursor_fraction(&mut self, x: f64, y: f64) {
-        let (x1, y1) = self.screen_max();
-        #[allow(clippy::cast_possible_truncation)]
-        let along = |lo: i32, hi: i32, t: f64| {
-            let span = f64::from(hi.saturating_sub(lo));
-            lo.saturating_add((span * t.clamp(0.0, 1.0)).round() as i32)
-        };
-        self.cursor_x = along(self.screen.x, x1, x);
-        self.cursor_y = along(self.screen.y, y1, y);
-    }
-
-    /// Move the virtual cursor by a relative amount, saturating instead of
-    /// overflowing (deltas can come from the network), then clamp it to the
-    /// combined desktop.
-    fn move_cursor(&mut self, dx: i32, dy: i32) {
-        self.cursor_x = self.cursor_x.saturating_add(dx);
-        self.cursor_y = self.cursor_y.saturating_add(dy);
-        self.clamp_cursor();
     }
 
     /// The last pixel on each axis of the combined desktop.
