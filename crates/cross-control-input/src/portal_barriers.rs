@@ -272,10 +272,22 @@ mod tests {
     #[test]
     fn degenerate_inputs_yield_nothing() {
         let zones = [z(0, 0, 1920, 1080)];
-        assert_eq!(portal_barriers(&zones, &[bar(1, ScreenEdge::Left, 10, 5)]).len(), 0);
-        assert_eq!(portal_barriers(&[], &[bar(1, ScreenEdge::Left, 0, 5)]).len(), 0);
-        assert_eq!(portal_barriers(&[z(0, 0, 0, 0)], &[bar(1, ScreenEdge::Left, 0, 5)]).len(), 0);
+        assert_eq!(
+            portal_barriers(&zones, &[bar(1, ScreenEdge::Left, 10, 5)]).len(),
+            0
+        );
+        assert_eq!(
+            portal_barriers(&[], &[bar(1, ScreenEdge::Left, 0, 5)]).len(),
+            0
+        );
+        assert_eq!(
+            portal_barriers(&[z(0, 0, 0, 0)], &[bar(1, ScreenEdge::Left, 0, 5)]).len(),
+            0
+        );
         // Range entirely outside the desktop.
-        assert_eq!(portal_barriers(&zones, &[bar(1, ScreenEdge::Left, 2000, 2100)]).len(), 0);
+        assert_eq!(
+            portal_barriers(&zones, &[bar(1, ScreenEdge::Left, 2000, 2100)]).len(),
+            0
+        );
     }
 }
