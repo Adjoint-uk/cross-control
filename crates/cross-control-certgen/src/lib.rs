@@ -110,4 +110,36 @@ mod tests {
         assert_ne!(a.cert_pem, b.cert_pem);
         assert_ne!(a.key_pem, b.key_pem);
     }
+
+    #[test]
+    fn fingerprint_from_pem_matches_generated() {
+        let cert = generate_certificate("test-machine").unwrap();
+        assert_eq!(
+            fingerprint_from_pem(&cert.cert_pem).unwrap(),
+            cert.fingerprint
+        );
+    }
+
+    #[test]
+    fn fingerprint_format_is_colon_separated_hex() {
+        let cert = generate_certificate("test-machine").unwrap();
+        let hex = cert.fingerprint.strip_prefix("SHA256:").unwrap();
+        let bytes: Vec<&str> = hex.split(':').collect();
+        assert_eq!(bytes.len(), 32);
+        for b in bytes {
+            assert_eq!(b.len(), 2);
+            assert!(b
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
+        }
+    }
+
+    #[test]
+    fn fingerprint_from_pem_rejects_invalid_base64() {
+        let err = fingerprint_from_pem(
+            "-----BEGIN CERTIFICATE-----\n!!not base64!!\n-----END CERTIFICATE-----",
+        )
+        .unwrap_err();
+        assert!(matches!(&err, CertgenError::Generation(m) if m.contains("invalid PEM data")));
+    }
 }
