@@ -267,3 +267,124 @@ impl InputEmulation for MockEmulation {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cross_control_types::{ButtonState, DeviceId, KeyCode, ScreenEdge};
+
+    fn barrier() -> Barrier {
+        Barrier {
+            id: BarrierId(0),
+            edge: ScreenEdge::Right,
+            start: 0,
+            end: 100,
+        }
+    }
+
+    fn device_info() -> DeviceInfo {
+        DeviceInfo {
+            id: DeviceId(1),
+            name: "test keyboard".to_string(),
+            capabilities: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn capture_start_twice_errors() {
+        let (mut capture, _feed) = MockCapture::new();
+        let (tx, _rx) = mpsc::channel(8);
+        capture.start(tx.clone()).await.unwrap();
+        assert!(capture.start(tx).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn add_barrier_assigns_increasing_ids() {
+        let (mut capture, _feed) = MockCapture::new();
+        let a = capture.add_barrier(barrier()).await.unwrap();
+        let b = capture.add_barrier(barrier()).await.unwrap();
+        assert!(b.0 > a.0);
+        capture.remove_barrier(a).await.unwrap();
+        capture.remove_barrier(b).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn remove_unknown_barrier_is_not_found() {
+        let (mut capture, _feed) = MockCapture::new();
+        let err = capture.remove_barrier(BarrierId(42)).await.unwrap_err();
+        assert!(matches!(err, InputError::BarrierNotFound(BarrierId(42))));
+    }
+
+    #[tokio::test]
+    async fn grab_and_release_toggle_flags() {
+        let (mut capture, _feed) = MockCapture::new();
+        let grabbed = capture.grabbed_flag();
+        assert!(!grabbed.load(Ordering::SeqCst));
+        assert!(!capture.was_released());
+
+        capture.grab().await.unwrap();
+        assert!(grabbed.load(Ordering::SeqCst));
+        assert!(!capture.was_released());
+
+        capture.release().await.unwrap();
+        assert!(!grabbed.load(Ordering::SeqCst));
+        assert!(capture.was_released());
+    }
+
+    #[tokio::test]
+    async fn emulation_records_device_lifecycle_and_events() {
+        let mut emu = MockEmulation::new();
+        let handle = emu.handle();
+
+        let id = emu.create_device(&device_info()).await.unwrap();
+        assert_eq!(handle.devices().len(), 1);
+        assert_eq!(handle.devices()[&id].name, "test keyboard");
+
+        emu.inject(
+            id,
+            InputEvent::Key {
+                code: KeyCode::KeyA,
+                state: ButtonState::Pressed,
+            },
+        )
+        .await
+        .unwrap();
+        let injected = handle.injected_events();
+        assert_eq!(injected.len(), 1);
+        assert_eq!(injected[0].device, id);
+        assert!(matches!(
+            injected[0].event,
+            InputEvent::Key {
+                code: KeyCode::KeyA,
+                state: ButtonState::Pressed
+            }
+        ));
+
+        emu.destroy_device(id).await.unwrap();
+        assert!(handle.devices().is_empty());
+    }
+
+    #[tokio::test]
+    async fn warp_moves_readable_pointer() {
+        let mut emu = MockEmulation::new();
+        let handle = emu.handle();
+        handle.set_pointer(Some((1, 2)));
+
+        assert!(emu.warp_pointer(10, 20).await.unwrap());
+        assert_eq!(handle.pointer(), Some((10, 20)));
+        assert_eq!(emu.pointer_position().await, Some((10, 20)));
+        assert_eq!(handle.warps(), vec![(10, 20)]);
+    }
+
+    #[tokio::test]
+    async fn warp_leaves_unreadable_pointer_unreadable() {
+        let mut emu = MockEmulation::new();
+        let handle = emu.handle();
+        assert_eq!(handle.pointer(), None);
+
+        emu.warp_pointer(10, 20).await.unwrap();
+        assert_eq!(handle.pointer(), None);
+        assert_eq!(emu.pointer_position().await, None);
+        assert_eq!(handle.warps(), vec![(10, 20)]);
+    }
+}
