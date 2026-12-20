@@ -37,6 +37,11 @@ pub(crate) mod win32_map;
 #[cfg(any(test, all(feature = "macos", target_os = "macos")))]
 pub(crate) mod mac_map;
 
+// Pure InputCapture-portal barrier geometry (issue #46); compiled everywhere so
+// it is tested on every platform. Not yet wired to a portal client.
+#[allow(dead_code)]
+pub(crate) mod portal_barriers;
+
 pub use error::InputError;
 
 /// Captures physical input devices and detects barrier crossings.
