@@ -182,3 +182,41 @@ impl Incoming {
         self.0.refuse();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn loopback() -> SocketAddr {
+        "127.0.0.1:0".parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn bind_reports_the_assigned_port() {
+        let cert = cross_control_certgen::generate_certificate("server").unwrap();
+        let transport = QuicTransport::bind(loopback(), &cert.cert_pem, &cert.key_pem).unwrap();
+        let addr = transport.local_addr().unwrap();
+        assert!(addr.ip().is_loopback());
+        assert_ne!(addr.port(), 0);
+        transport.close();
+    }
+
+    #[tokio::test]
+    async fn bind_rejects_invalid_pem() {
+        let cert = cross_control_certgen::generate_certificate("server").unwrap();
+        assert!(QuicTransport::bind(loopback(), "not a certificate", &cert.key_pem).is_err());
+        assert!(QuicTransport::bind(loopback(), &cert.cert_pem, "not a key").is_err());
+    }
+
+    #[tokio::test]
+    async fn accept_fails_after_close() {
+        let cert = cross_control_certgen::generate_certificate("server").unwrap();
+        let transport = QuicTransport::bind(loopback(), &cert.cert_pem, &cert.key_pem).unwrap();
+        transport.close();
+        let result = tokio::time::timeout(Duration::from_secs(5), transport.accept_incoming())
+            .await
+            .expect("accept_incoming must not hang after close");
+        assert!(result.is_err());
+    }
+}
