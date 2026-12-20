@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- **Identity setup tests.** The machine id is created once and reloaded unchanged (surrounding whitespace is accepted, garbage is a config error naming `invalid machine-id`), and existing TLS cert and key files are reused rather than regenerated (#90).
 - **Discovery aggregator tests cover lost-peer handling.** `PeerLost` is forwarded only when the last backend drops a peer, never for an unknown id, a peer found again after being lost is forwarded again, and `stop_advertising` keeps going after a backend error and returns the first one.
 
 ### Documentation

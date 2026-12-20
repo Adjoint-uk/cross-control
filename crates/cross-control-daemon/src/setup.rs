@@ -301,4 +301,46 @@ mod tests {
         assert!(!pid_file_path().starts_with("/tmp"));
         assert!(!crate::status::status_file_path().starts_with("/tmp"));
     }
+
+    #[test]
+    fn machine_id_is_created_once_and_reloaded() {
+        let dir = scratch().join("nested/config");
+        let first = load_or_create_machine_id(&dir).unwrap();
+        let second = load_or_create_machine_id(&dir).unwrap();
+        assert_eq!(first, second);
+        let stored = std::fs::read_to_string(dir.join("machine-id")).unwrap();
+        assert_eq!(stored.trim().parse::<Uuid>().unwrap(), *first.as_uuid());
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn machine_id_with_trailing_newline_loads() {
+        let dir = scratch();
+        let id = Uuid::new_v4();
+        std::fs::write(dir.join("machine-id"), format!("  {id}\n")).unwrap();
+        let loaded = load_or_create_machine_id(&dir).unwrap();
+        assert_eq!(*loaded.as_uuid(), id);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn garbage_machine_id_is_a_config_error() {
+        let dir = scratch();
+        std::fs::write(dir.join("machine-id"), "not-a-uuid").unwrap();
+        let err = load_or_create_machine_id(&dir).unwrap_err();
+        assert!(matches!(err, DaemonError::Config(_)));
+        assert!(err.to_string().contains("invalid machine-id"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn existing_certs_are_reused_not_regenerated() {
+        let dir = scratch().join("nested/config");
+        let first = load_or_generate_certs(&dir).unwrap();
+        assert!(dir.join("cross-control.crt").exists());
+        assert!(dir.join("cross-control.key").exists());
+        let second = load_or_generate_certs(&dir).unwrap();
+        assert_eq!(first, second);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap().parent().unwrap());
+    }
 }
