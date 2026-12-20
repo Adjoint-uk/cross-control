@@ -7,7 +7,7 @@
 //! when the backend can read it, and otherwise dead-reckons from relative
 //! motion. A source that reports crossings from the window system (for
 //! example the `InputCapture` portal) is one more implementation, chosen in
-//! [`default_edge_source`].
+//! `default_edge_source`.
 
 use cross_control_types::{InputEvent, ScreenGeometry};
 use tracing::warn;
