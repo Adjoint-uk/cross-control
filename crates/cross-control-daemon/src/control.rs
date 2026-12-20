@@ -385,4 +385,86 @@ mod tests {
         assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
     }
+
+    /// Run `handle` against an in-memory client that sends `request` and
+    /// returns the raw answer line (empty if the daemon wrote nothing).
+    async fn exchange(request: &[u8], events: mpsc::Sender<DaemonEvent>) -> String {
+        let (client, server) = tokio::io::duplex(65536);
+        let handler = tokio::spawn(handle(server, events));
+        let (reader, mut writer) = tokio::io::split(client);
+        writer.write_all(request).await.unwrap();
+        writer.flush().await.unwrap();
+        let mut answer = String::new();
+        BufReader::new(reader).read_line(&mut answer).await.unwrap();
+        handler.await.unwrap();
+        answer
+    }
+
+    #[tokio::test]
+    async fn ping_answers_ok_with_this_pid_and_sends_no_event() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let answer = exchange(b"{\"cmd\":\"ping\"}\n", tx).await;
+        let response: Response = serde_json::from_str(answer.trim()).unwrap();
+        assert!(response.ok);
+        assert_eq!(response.pid, std::process::id());
+        assert!(response.error.is_none());
+        assert!(rx.try_recv().is_err(), "ping must not stop the daemon");
+    }
+
+    #[tokio::test]
+    async fn stop_sends_shutdown_and_answers_ok() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let answer = exchange(b"{\"cmd\":\"stop\"}\n", tx).await;
+        assert!(serde_json::from_str::<Response>(answer.trim()).unwrap().ok);
+        assert!(matches!(rx.try_recv(), Ok(DaemonEvent::Shutdown)));
+    }
+
+    #[tokio::test]
+    async fn stop_reports_an_error_when_the_daemon_is_already_stopping() {
+        let (tx, rx) = mpsc::channel(4);
+        drop(rx);
+        let answer = exchange(b"{\"cmd\":\"stop\"}\n", tx).await;
+        let response: Response = serde_json::from_str(answer.trim()).unwrap();
+        assert!(!response.ok);
+        assert!(response.error.unwrap().contains("already stopping"));
+    }
+
+    #[tokio::test]
+    async fn unknown_and_malformed_requests_get_an_error_and_no_event() {
+        for request in [
+            &b"{\"cmd\":\"format-disk\"}\n"[..],
+            &b"not json\n"[..],
+            &b"\n"[..],
+        ] {
+            let (tx, mut rx) = mpsc::channel(4);
+            let answer = exchange(request, tx).await;
+            let response: Response = serde_json::from_str(answer.trim()).unwrap();
+            assert!(!response.ok, "{request:?}");
+            assert!(response.error.unwrap().contains("invalid request"));
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_oversized_request_line_is_not_executed() {
+        // A valid stop request padded past MAX_REQUEST is cut off mid-line,
+        // so it fails to parse instead of stopping the daemon.
+        let mut request = br#"{"cmd":"stop","pad":""#.to_vec();
+        request.resize(8192, b'x');
+        request.extend_from_slice(b"\"}\n");
+        let (tx, mut rx) = mpsc::channel(4);
+        let answer = exchange(&request, tx).await;
+        let response: Response = serde_json::from_str(answer.trim()).unwrap();
+        assert!(!response.ok);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_client_that_closes_without_sending_gets_no_answer() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let (client, server) = tokio::io::duplex(64);
+        drop(client);
+        handle(server, tx).await;
+        assert!(rx.try_recv().is_err());
+    }
 }
