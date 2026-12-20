@@ -1,6 +1,7 @@
 //! Daemon configuration loaded from TOML.
 
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 
 use cross_control_types::screen::{DisplayLayout, Position, ScreenGeometry};
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,49 @@ impl Config {
         }
     }
 
+    /// Checks `[daemon]` settings that would otherwise fail only at startup.
+    fn validate_daemon_settings(&self) -> Result<(), String> {
+        let d = &self.daemon;
+        if d.port == 0 {
+            return Err("daemon.port is 0; use a port between 1 and 65535".to_string());
+        }
+        if format!("{}:{}", d.bind, d.port)
+            .parse::<SocketAddr>()
+            .is_err()
+        {
+            return Err(format!(
+                "daemon.bind \"{}\" is not an IP address; use an address such as 0.0.0.0 (hostnames are not supported)",
+                d.bind
+            ));
+        }
+        if d.screen_width == 0 {
+            return Err("daemon.screen_width is 0; it must be > 0".to_string());
+        }
+        if d.screen_height == 0 {
+            return Err("daemon.screen_height is 0; it must be > 0".to_string());
+        }
+        Ok(())
+    }
+
+    /// Every `[[screens]]` address must be `ip:port` or a bare IP (the daemon
+    /// appends `daemon.port`); anything else is silently ignored at runtime.
+    fn validate_screen_addresses(&self) -> Result<(), String> {
+        for sc in &self.screens {
+            let Some(addr) = &sc.address else { continue };
+            let ok = addr.parse::<SocketAddr>().is_ok()
+                || format!("{addr}:{}", self.daemon.port)
+                    .parse::<SocketAddr>()
+                    .is_ok();
+            if !ok {
+                return Err(format!(
+                    "screen \"{}\": address \"{addr}\" is not an IP address or ip:port (hostnames are not supported)",
+                    sc.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Validate the screen layout before the daemon builds its adjacency map.
     ///
     /// The daemon derives cursor routing from `[[screens]]` and
@@ -79,6 +123,8 @@ impl Config {
             }
         }
 
+        self.validate_daemon_settings()?;
+
         // Direct neighbors: names must be present, unique, and distinct from
         // this machine.
         let mut names = HashSet::new();
@@ -100,6 +146,8 @@ impl Config {
                     .map_err(|e| format!("screen \"{}\": {e}", sc.name))?;
             }
         }
+
+        self.validate_screen_addresses()?;
 
         // Each local edge can hold at most one direct neighbor.
         let mut local_edges: HashMap<_, &str> = HashMap::new();
@@ -621,6 +669,49 @@ position = "Right"
         assert_eq!(layout.monitors.len(), 2);
         // Combined desktop is 3840 wide.
         assert_eq!(layout.bounding_box().width, 3840);
+    }
+
+    #[test]
+    fn zero_daemon_port_rejected() {
+        let mut config = Config::default();
+        config.daemon.port = 0;
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("daemon.port"), "{err}");
+    }
+
+    #[test]
+    fn non_ip_daemon_bind_rejected() {
+        let mut config = Config::default();
+        config.daemon.bind = "not-an-ip".to_string();
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("daemon.bind"), "{err}");
+    }
+
+    #[test]
+    fn zero_screen_size_rejected() {
+        let mut config = Config::default();
+        config.daemon.screen_width = 0;
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("daemon.screen_width"), "{err}");
+        let mut config = Config::default();
+        config.daemon.screen_height = 0;
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("daemon.screen_height"), "{err}");
+    }
+
+    #[test]
+    fn bad_screen_address_rejected_and_good_forms_accepted() {
+        let with_addr = |a: &str| -> Config {
+            toml::from_str(&format!(
+                "[[screens]]\nname = \"laptop\"\nposition = \"Right\"\naddress = \"{a}\"\n"
+            ))
+            .unwrap()
+        };
+        let err = with_addr("laptop.local").validate().unwrap_err();
+        assert!(err.contains("laptop"), "{err}");
+        assert!(err.contains("address"), "{err}");
+        assert!(with_addr("192.168.1.20").validate().is_ok());
+        assert!(with_addr("192.168.1.20:24800").validate().is_ok());
     }
 
     #[test]
