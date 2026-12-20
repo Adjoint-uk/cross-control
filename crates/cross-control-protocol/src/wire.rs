@@ -225,4 +225,31 @@ mod tests {
             let _ = decode_message::<Message>(&bytes);
         }
     }
+
+    /// A frame cut short anywhere (what a dropped connection leaves behind) is
+    /// an error: never a successful decode of different content, never a panic.
+    #[test]
+    fn every_truncated_frame_fails_to_decode() {
+        for seed in seed_payloads() {
+            let msg: Message = decode_message(&seed).expect("seed must decode");
+            let framed = encode_message(&msg).unwrap();
+            let payload = &framed[4..];
+            for len in 0..payload.len() {
+                let result = decode_message::<Message>(&payload[..len]);
+                assert!(
+                    matches!(result, Err(ProtocolError::Deserialization(_))),
+                    "prefix of {len}/{} bytes did not fail with Deserialization",
+                    payload.len()
+                );
+            }
+        }
+        assert!(matches!(
+            decode_message::<Message>(&[]),
+            Err(ProtocolError::Deserialization(_))
+        ));
+        assert!(matches!(
+            decode_message::<ControlMessage>(&[]),
+            Err(ProtocolError::Deserialization(_))
+        ));
+    }
 }

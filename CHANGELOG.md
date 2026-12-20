@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Arch Linux package (`cross-control-bin`, for the AUR).** `packaging/aur/` holds a `PKGBUILD` that installs the release binary, the udev rule and boot-time `uinput` loading, like the `.deb` and `.rpm`. The release workflow builds and installs it in an Arch container before publishing, updates it in the packaging pull request, and pushes it to the AUR when the repository has an `AUR_SSH_PRIVATE_KEY` secret (see [docs/releasing.md](docs/releasing.md)).
 - **`status` shows each peer's protocol version**, and lists peers refused for speaking another version (`refused` in `--json`). **`doctor` reports this machine's protocol version**, and fails when the running daemon has refused a peer for its version.
 
+### Documentation
+
+- **Troubleshooting entry for protocol version mismatch.** [docs/setup-guide.md](docs/setup-guide.md) now says what `pair`, `status` and `doctor` show when two machines run different cross-control releases, and how to fix it.
+
 ## [0.4.0] - 2026-12-04
 
 A reliability release. Input is released within seconds when the other machine drops, Linux edge crossings follow the real pointer, clipboard sharing works on pure Wayland, and there are Homebrew, Scoop, `.deb` and `.rpm` packages. The Linux pointer fix is tested on CI but not yet on a physical two-machine setup.

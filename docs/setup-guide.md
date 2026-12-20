@@ -359,6 +359,30 @@ machines: each must list the other under the name in its `identity.name`. Run
 the other. If a machine was reinstalled, its fingerprint changed:
 `cross-control trust remove <name>` and pair again.
 
+### Peers refused: protocol version mismatch
+
+Two machines on different cross-control releases can be refused on purpose:
+before 1.0 the protocol version must match exactly, because every minor bump
+has changed the wire format. What you see:
+
+- The refusing machine closes the connection with the reason
+  `protocol version mismatch; peer speaks <version>`, and both sides log an
+  error naming both versions.
+- `cross-control pair <ip>` fails with `cannot pair with the machine at <addr>`
+  and the versions underneath.
+- `cross-control status` adds a `Refused:` section listing each peer that
+  speaks another protocol version.
+- `cross-control doctor` fails its `protocol` check, with the fix "install the
+  same cross-control release on every machine".
+
+To confirm, run `cross-control --version` on each machine and compare, then run
+`cross-control doctor` on the machine that did the refusing (it reads the
+running daemon's status, so the daemon must be up).
+
+The fix is to install the same release on every machine, then restart the
+daemon on each. See [Version Negotiation](protocol.md#version-negotiation) for
+the rule and why.
+
 ### Connection refused or timeout
 
 - Check that the daemon is running on both machines: `cross-control status`
