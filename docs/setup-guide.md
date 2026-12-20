@@ -417,6 +417,8 @@ Check logs with:
 RUST_LOG=debug cross-control start
 ```
 
+Or set `log_level = "debug"` under `[daemon]` in `config.toml`; `RUST_LOG` overrides it when set.
+
 Or if using systemd:
 ```bash
 journalctl --user -u cross-control --no-pager -n 50
