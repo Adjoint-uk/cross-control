@@ -10,7 +10,7 @@
 //! | `id`    | `MachineId` as a UUID string                       |
 //! | `fp`    | TLS cert SHA-256 fingerprint (lowercase hex)       |
 //! | `name`  | human-readable host name                           |
-//! | `proto` | protocol version, e.g. `0.1`                       |
+//! | `proto` | protocol version, e.g. `0.3`                       |
 //!
 //! `id` + `fp` are what the daemon needs to decide whether to trust a
 //! discovered peer before opening a QUIC connection.
@@ -21,6 +21,7 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use cross_control_types::message::PROTOCOL_VERSION;
 use cross_control_types::MachineId;
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use tokio::sync::mpsc;
@@ -94,13 +95,7 @@ impl Discovery for MdnsDiscovery {
         let hostname = format!("{}.local.", sanitize_label(name));
         let instance = format!("{} ({})", name, short_id(&machine_id));
 
-        let mut props: HashMap<String, String> = HashMap::new();
-        props.insert(TXT_KEY_ID.into(), machine_id.to_string());
-        props.insert(TXT_KEY_NAME.into(), name.into());
-        props.insert(TXT_KEY_PROTO.into(), "0.1".into());
-        if let Some(fp) = &self.fingerprint {
-            props.insert(TXT_KEY_FP.into(), fp.clone());
-        }
+        let props = txt_properties(machine_id, name, self.fingerprint.as_deref());
 
         // Empty `my_addrs` tells mdns-sd to auto-detect interface IPs and
         // broadcast on each one. Avoids the daemon publishing a literal
@@ -203,6 +198,22 @@ impl Drop for MdnsDiscovery {
     }
 }
 
+/// Build the TXT properties we advertise.
+fn txt_properties(
+    machine_id: MachineId,
+    name: &str,
+    fingerprint: Option<&str>,
+) -> HashMap<String, String> {
+    let mut props: HashMap<String, String> = HashMap::new();
+    props.insert(TXT_KEY_ID.into(), machine_id.to_string());
+    props.insert(TXT_KEY_NAME.into(), name.into());
+    props.insert(TXT_KEY_PROTO.into(), PROTOCOL_VERSION.to_string());
+    if let Some(fp) = fingerprint {
+        props.insert(TXT_KEY_FP.into(), fp.to_string());
+    }
+    props
+}
+
 /// Extract a [`Peer`] from a resolved mDNS [`ServiceInfo`].
 fn peer_from_info(info: &ServiceInfo) -> Option<Peer> {
     let props = info.get_properties();
@@ -285,5 +296,72 @@ mod tests {
     async fn with_fingerprint_records_it() {
         let backend = MdnsDiscovery::with_fingerprint("abc123").expect("ok");
         assert_eq!(backend.fingerprint.as_deref(), Some("abc123"));
+    }
+
+    const HOST: &str = "host.local.";
+
+    fn info(addrs: &str, props: &[(&str, &str)]) -> ServiceInfo {
+        let props: HashMap<String, String> = props
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        ServiceInfo::new(SERVICE_TYPE, "inst", HOST, addrs, 24800, Some(props))
+            .expect("valid ServiceInfo")
+    }
+
+    #[test]
+    fn peer_from_full_record() {
+        let id = MachineId::new();
+        let id_s = id.to_string();
+        let i = info(
+            "192.168.1.5",
+            &[("id", &id_s), ("name", "laptop"), ("fp", "abcdef")],
+        );
+        let peer = peer_from_info(&i).expect("peer");
+        assert_eq!(peer.machine_id, id);
+        assert_eq!(peer.name, "laptop");
+        assert_eq!(peer.fingerprint.as_deref(), Some("abcdef"));
+        assert_eq!(peer.address, "192.168.1.5:24800".parse().unwrap());
+    }
+
+    #[test]
+    fn peer_requires_valid_id() {
+        assert!(peer_from_info(&info("192.168.1.5", &[("name", "x")])).is_none());
+        assert!(peer_from_info(&info("192.168.1.5", &[("id", "not-a-uuid")])).is_none());
+    }
+
+    #[test]
+    fn peer_requires_address() {
+        let id_s = MachineId::new().to_string();
+        assert!(peer_from_info(&info("", &[("id", &id_s)])).is_none());
+    }
+
+    #[test]
+    fn peer_defaults_name_and_fingerprint() {
+        let id_s = MachineId::new().to_string();
+        let i = info("192.168.1.5", &[("id", &id_s)]);
+        let peer = peer_from_info(&i).expect("peer");
+        assert_eq!(peer.name, i.get_fullname());
+        assert_eq!(peer.fingerprint, None);
+    }
+
+    #[test]
+    fn peer_prefers_ipv4_over_ipv6() {
+        let id_s = MachineId::new().to_string();
+        let i = info("fe80::1,192.168.1.5", &[("id", &id_s)]);
+        let peer = peer_from_info(&i).expect("peer");
+        assert!(peer.address.ip().is_ipv4());
+        assert_eq!(peer.address.port(), 24800);
+    }
+
+    #[test]
+    fn advertised_proto_is_protocol_version() {
+        let props = txt_properties(MachineId::new(), "n", Some("fp"));
+        assert_eq!(
+            props.get(TXT_KEY_PROTO).map(String::as_str),
+            Some(PROTOCOL_VERSION.to_string().as_str())
+        );
+        assert_eq!(props.get(TXT_KEY_FP).map(String::as_str), Some("fp"));
+        assert!(!txt_properties(MachineId::new(), "n", None).contains_key(TXT_KEY_FP));
     }
 }

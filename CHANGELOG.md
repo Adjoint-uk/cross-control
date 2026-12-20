@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A bad `release_hotkey` is rejected instead of failing silently.** An empty `[input] release_hotkey` made every captured event count as the hotkey and dropped control at once, and a misspelt key name (`"Ctrl"`, `"F-12"`) could never match, leaving no way to take control back from the keyboard while `config check` said OK. Config validation now refuses both and names the bad entry, and an empty hotkey is never reported as pressed.
+- **mDNS advertisements carry the real protocol version.** The `proto` TXT record said `0.1` whatever the protocol was; it now matches the protocol version (0.3), which helps when debugging with `avahi-browse`. `peer_from_info` now has unit tests.
 - **A failed Leave no longer leaves a session stuck as controlling.** If the peer was already gone when control was released, the session kept its input stream and stayed `Controlling` while the daemon thought it was idle, so a later hand-off with that peer could be refused as busy. The session now always returns to idle, and the failed send is logged as a warning.
 - **Machines on different protocol versions are refused clearly.** Before 1.0 every protocol minor version has changed the wire format, but only the major version was compared, so two machines on, say, 0.2 and 0.3 connected and then failed with decoding errors. Peers must now match the protocol version exactly while it is 0.x ([ADR 0004](docs/adr/0004-protocol-freeze.md)). The refusing machine tells the other which version it speaks, both sides log an error naming both versions, and `pair` says so instead of claiming the other machine does not trust this one. 0.5.0 speaks protocol 0.3, like 0.3.0 and 0.4.0, so it still works with them.
 
@@ -17,8 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Arch Linux package (`cross-control-bin`, for the AUR).** `packaging/aur/` holds a `PKGBUILD` that installs the release binary, the udev rule and boot-time `uinput` loading, like the `.deb` and `.rpm`. The release workflow builds and installs it in an Arch container before publishing, updates it in the packaging pull request, and pushes it to the AUR when the repository has an `AUR_SSH_PRIVATE_KEY` secret (see [docs/releasing.md](docs/releasing.md)).
 - **`status` shows each peer's protocol version**, and lists peers refused for speaking another version (`refused` in `--json`). **`doctor` reports this machine's protocol version**, and fails when the running daemon has refused a peer for its version.
 
+### Tests
+
+- **Discovery aggregator tests cover lost-peer handling.** `PeerLost` is forwarded only when the last backend drops a peer, never for an unknown id, a peer found again after being lost is forwarded again, and `stop_advertising` keeps going after a backend error and returns the first one.
+
 ### Documentation
 
+- **Protocol spec covers liveness, limits, session states and discovery.** [docs/protocol.md](docs/protocol.md) now explains that each stream carries one message type directly (the `Message` envelope is not sent), lists the clipboard formats and size cap, tabulates the keep-alive, idle, ping, silence and `Enter` timeouts by constant name, lists the session states and their `Enter`/`EnterAck`/`EnterReject`/`Leave` transitions, and describes the mDNS advertisement.
 - **Troubleshooting entry for protocol version mismatch.** [docs/setup-guide.md](docs/setup-guide.md) now says what `pair`, `status` and `doctor` show when two machines run different cross-control releases, and how to fix it.
 
 ## [0.4.0] - 2026-12-04
