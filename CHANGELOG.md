@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- **Config and identity loading errors have tests.** A missing explicit config path, invalid TOML and a failed validation each give their own message; `identity.cert` without `identity.key` is refused; configured identity files are read as given and a missing one names the setting and path (#99).
 - **Clipboard non-UTF-8 handling and the mock input backends have tests.** `as_text` and `as_html` return `None` for invalid UTF-8 and for the wrong format, empty data is `Some("")` with size 0, and `MockCapture` (second `start`, barrier ids, unknown barrier, grab and release flags) and `MockEmulation` (device lifecycle, injected events, `warp_pointer` on readable and unreadable pointers) are covered (#91).
 - **Identity setup tests.** The machine id is created once and reloaded unchanged (surrounding whitespace is accepted, garbage is a config error naming `invalid machine-id`), and existing TLS cert and key files are reused rather than regenerated (#90).
 - **Discovery aggregator tests cover lost-peer handling.** `PeerLost` is forwarded only when the last backend drops a peer, never for an unknown id, a peer found again after being lost is forwarded again, and `stop_advertising` keeps going after a backend error and returns the first one.
