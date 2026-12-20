@@ -47,6 +47,11 @@ mod tests {
         assert_eq!(code_for(&config), CONFIG);
         // Context added on top does not hide the cause.
         assert_eq!(code_for(&config.context("while starting")), CONFIG);
+        let untrusted = anyhow::Error::new(DaemonError::Untrusted(
+            cross_control_daemon::trust::TrustError::InvalidName("bad\n".into()),
+        ));
+        assert_eq!(code_for(&untrusted), UNAUTHORIZED);
+        assert_eq!(code_for(&untrusted.context("while pairing")), UNAUTHORIZED);
         assert_eq!(code_for(&anyhow::anyhow!("anything else")), ERROR);
     }
 }
