@@ -639,6 +639,67 @@ position = "Right"
     }
 
     #[test]
+    fn cert_without_key_or_key_without_cert_rejected() {
+        let mut config = Config::default();
+        config.identity.cert = Some("cert.pem".into());
+        config.identity.key = None;
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("identity.cert and identity.key"), "{err}");
+
+        let mut config = Config::default();
+        config.identity.cert = None;
+        config.identity.key = Some("key.pem".into());
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("identity.cert and identity.key"), "{err}");
+
+        let mut config = Config::default();
+        config.identity.cert = Some("cert.pem".into());
+        config.identity.key = Some("key.pem".into());
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn empty_screen_name_rejected() {
+        for name in ["", "  "] {
+            let mut config = Config::default();
+            config.identity.name = "center".to_string();
+            config.screens = vec![screen(name, Position::Right)];
+            let err = config.validate().unwrap_err();
+            assert!(err.contains("empty name"), "{name:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn bad_screen_fingerprint_rejected() {
+        let mut config = Config::default();
+        config.identity.name = "center".to_string();
+        let mut sc = screen("right", Position::Right);
+        sc.fingerprint = Some("SHA256:abc123".to_string());
+        config.screens = vec![sc];
+        let err = config.validate().unwrap_err();
+        assert!(err.starts_with("screen \"right\":"), "{err}");
+    }
+
+    #[test]
+    fn valid_screen_fingerprint_forms_pass() {
+        let hex = "ab".repeat(32);
+        let colons = vec!["ab"; 32].join(":");
+        for fp in [
+            hex.clone(),
+            format!("SHA256:{hex}"),
+            colons.clone(),
+            format!("SHA256:{colons}"),
+        ] {
+            let mut config = Config::default();
+            config.identity.name = "center".to_string();
+            let mut sc = screen("right", Position::Right);
+            sc.fingerprint = Some(fp.clone());
+            config.screens = vec![sc];
+            assert!(config.validate().is_ok(), "{fp}");
+        }
+    }
+
+    #[test]
     fn conflicting_adjacency_edges_rejected() {
         // right's Right edge is given two different neighbors.
         let mut config = Config::default();
