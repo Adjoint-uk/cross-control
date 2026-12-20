@@ -574,6 +574,6 @@ mod tests {
     fn missing_known_peers_file_is_empty() {
         let dir = tempdir();
         let s = store(dir.path(), false, &[]);
-        assert!(s.entries().unwrap().is_empty());
+        assert_eq!(s.entries().unwrap().len(), 0);
     }
 }
