@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Arch Linux package (`cross-control-bin`, for the AUR).** `packaging/aur/` holds a `PKGBUILD` that installs the release binary, the udev rule and boot-time `uinput` loading, like the `.deb` and `.rpm`. The release workflow builds and installs it in an Arch container before publishing, updates it in the packaging pull request, and pushes it to the AUR when the repository has an `AUR_SSH_PRIVATE_KEY` secret (see [docs/releasing.md](docs/releasing.md)).
 - **`status` shows each peer's protocol version**, and lists peers refused for speaking another version (`refused` in `--json`). **`doctor` reports this machine's protocol version**, and fails when the running daemon has refused a peer for its version.
+- **Tests for session hand-off rules.** The `SessionState` predicates (who may start or accept a hand-off, and which states are active) and the state names shown by `status` and `--json` now have unit tests, so a change to them fails CI.
 
 ### Documentation
 
