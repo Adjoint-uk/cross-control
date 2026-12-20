@@ -390,15 +390,18 @@ impl PeerSession {
     }
 
     /// Send Leave message and return to Idle.
+    ///
+    /// The session is reset to `Idle` even when the send fails (the peer is
+    /// gone), so it never stays `Controlling` with a live input stream; the
+    /// send error is still returned.
     pub fn leave(
         &mut self,
         edge: cross_control_types::ScreenEdge,
         position: u32,
     ) -> Result<(), DaemonError> {
         let leave = ControlMessage::Leave { edge, position };
-        self.control_tx.send(&leave)?;
-        self.input_tx = None;
-        self.state = SessionState::Idle;
+        let sent = self.control_tx.send(&leave);
+        settle_leave(&mut self.input_tx, &mut self.state, sent)?;
         info!(peer = %self.name, "left remote control");
         Ok(())
     }
@@ -452,6 +455,19 @@ fn compatible(local: ProtocolVersion, remote: ProtocolVersion) -> bool {
     }
 }
 
+/// Finish a leave: always drop the input stream and go `Idle`, then hand back
+/// the send result. Split out so the failing-send case can be tested without
+/// a live QUIC connection.
+fn settle_leave<T>(
+    input_tx: &mut Option<T>,
+    state: &mut SessionState,
+    sent: Result<(), cross_control_protocol::ProtocolError>,
+) -> Result<(), DaemonError> {
+    *input_tx = None;
+    *state = SessionState::Idle;
+    sent.map_err(DaemonError::from)
+}
+
 fn version_mismatch(remote: String) -> DaemonError {
     DaemonError::Protocol(cross_control_protocol::ProtocolError::VersionMismatch {
         remote,
@@ -487,6 +503,25 @@ mod tests {
         let msg = version_mismatch("0.2".to_string()).to_string();
         assert!(msg.contains("0.2"), "{msg}");
         assert!(msg.contains(&PROTOCOL_VERSION.to_string()), "{msg}");
+    }
+
+    #[test]
+    fn settle_leave_resets_state_when_send_fails() {
+        let mut input_tx = Some(1u8);
+        let mut state = SessionState::Controlling;
+        let sent = Err(cross_control_protocol::ProtocolError::StreamClosed);
+        assert!(settle_leave(&mut input_tx, &mut state, sent).is_err());
+        assert!(input_tx.is_none());
+        assert_eq!(state, SessionState::Idle);
+    }
+
+    #[test]
+    fn settle_leave_resets_state_when_send_succeeds() {
+        let mut input_tx = Some(1u8);
+        let mut state = SessionState::Controlling;
+        assert!(settle_leave(&mut input_tx, &mut state, Ok(())).is_ok());
+        assert!(input_tx.is_none());
+        assert_eq!(state, SessionState::Idle);
     }
 
     #[test]
