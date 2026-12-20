@@ -343,4 +343,102 @@ mod tests {
         assert_eq!(first, second);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap().parent().unwrap());
     }
+
+    #[test]
+    fn explicit_config_path_that_is_missing_is_an_error() {
+        let dir = scratch();
+        let path = dir.join("typo.toml");
+        let err = load_config(Some(path.to_str().unwrap())).unwrap_err();
+        assert!(matches!(err, DaemonError::Config(_)));
+        assert!(err.to_string().contains("not found"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn config_that_is_not_toml_is_a_parse_error() {
+        let dir = scratch();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "daemon = [unclosed").unwrap();
+        let err = load_config(Some(path.to_str().unwrap())).unwrap_err();
+        assert!(err.to_string().contains("failed to parse config"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn config_that_fails_validation_says_invalid() {
+        let dir = scratch();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[daemon]\nscreen_width = 0\n").unwrap();
+        let err = load_config(Some(path.to_str().unwrap())).unwrap_err();
+        assert!(matches!(err, DaemonError::Config(_)));
+        assert!(err.to_string().contains("invalid config"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn valid_config_file_is_loaded() {
+        let dir = scratch();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[identity]\nname = \"desk\"\n").unwrap();
+        let config = load_config(Some(path.to_str().unwrap())).unwrap();
+        assert_eq!(config.identity.name, "desk");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn identity_cert_without_key_is_a_config_error() {
+        let dir = scratch();
+        let mut config = Config::default();
+        config.identity.cert = Some(dir.join("a.crt"));
+        let err = load_identity_certs(&config, &dir).unwrap_err();
+        assert!(matches!(err, DaemonError::Config(_)));
+        assert!(err.to_string().contains("must be set together"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn configured_identity_files_are_read_and_missing_ones_name_the_path() {
+        let dir = scratch();
+        let (cert, key) = (dir.join("a.crt"), dir.join("a.key"));
+        let mut config = Config::default();
+        config.identity.cert = Some(cert.clone());
+        config.identity.key = Some(key.clone());
+
+        // Nothing is generated for configured paths: a missing file is an error.
+        let err = load_identity_certs(&config, &dir).unwrap_err();
+        assert!(err.to_string().contains("identity.cert"), "{err}");
+        assert!(err.to_string().contains("a.crt"), "{err}");
+        assert!(!dir.join("cross-control.crt").exists());
+
+        std::fs::write(&cert, "CERT").unwrap();
+        let err = load_identity_certs(&config, &dir).unwrap_err();
+        assert!(err.to_string().contains("identity.key"), "{err}");
+
+        std::fs::write(&key, "KEY").unwrap();
+        let (c, k) = load_identity_certs(&config, &dir).unwrap();
+        assert_eq!((c.as_str(), k.as_str()), ("CERT", "KEY"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn without_configured_identity_the_config_dir_pair_is_used() {
+        let dir = scratch();
+        let config = Config::default();
+        let (cert, _) = load_identity_certs(&config, &dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(identity_cert_path(&config, &dir)).unwrap(),
+            cert
+        );
+        assert_eq!(
+            identity_cert_path(&config, &dir),
+            dir.join("cross-control.crt")
+        );
+        let mut custom = Config::default();
+        custom.identity.cert = Some(PathBuf::from("/x/my.crt"));
+        assert_eq!(
+            identity_cert_path(&custom, &dir),
+            PathBuf::from("/x/my.crt")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
