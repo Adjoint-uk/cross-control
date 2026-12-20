@@ -46,6 +46,7 @@ $ cross-control doctor
 [ok  ] port       UDP 0.0.0.0:24800 is free
 [ok  ] clipboard  available
 [ok  ] session    wayland
+[ok  ] portal     InputCapture portal not available (information only)
 ```
 
 The `config` and `trust` warnings are expected until steps 3 and 5 (output above is abridged). Fix any `[FAIL]` line with the
