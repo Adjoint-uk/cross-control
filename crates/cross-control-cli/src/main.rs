@@ -206,3 +206,28 @@ async fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_text_lists_every_exit_code() {
+        // 2 is clap's usage-error code, not one of ours.
+        let codes = [
+            exit::OK,
+            exit::ERROR,
+            2,
+            exit::NOT_RUNNING,
+            exit::CONFIG,
+            exit::UNAUTHORIZED,
+        ];
+        for code in codes {
+            let prefix = format!("  {code}  ");
+            assert!(
+                EXIT_CODES_HELP.lines().any(|l| l.starts_with(&prefix)),
+                "EXIT_CODES_HELP has no line for exit code {code}"
+            );
+        }
+    }
+}
