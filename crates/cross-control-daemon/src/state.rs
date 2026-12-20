@@ -80,8 +80,8 @@ mod tests {
     }
 
     /// Expected values written out from the doc comments on `SessionState`
-    /// and the predicates' rules: (state, can_enter_controlling,
-    /// can_enter_controlled, is_active).
+    /// and the predicates' rules: (state, `can_enter_controlling`,
+    /// `can_enter_controlled`, `is_active`).
     #[test]
     fn predicates_match_the_hand_written_table() {
         let table = [
