@@ -516,4 +516,64 @@ mod tests {
         let canonical = parse_fingerprint(FP_A).unwrap();
         assert_eq!(display_fingerprint(&canonical), FP_A);
     }
+
+    #[test]
+    fn parse_fingerprint_accepts_all_spellings_as_one_canonical_form() {
+        let canonical = "a".repeat(64);
+        let upper_prefixed = format!("SHA256:{}", vec!["AA"; 32].join(":"));
+        let lower_prefixed = format!("sha256:{}", vec!["aa"; 32].join(":"));
+        for input in [
+            FP_A,
+            upper_prefixed.as_str(),
+            lower_prefixed.as_str(),
+            canonical.as_str(),
+            &"A".repeat(64),
+        ] {
+            assert_eq!(parse_fingerprint(input).unwrap(), canonical, "{input}");
+        }
+    }
+
+    #[test]
+    fn parse_fingerprint_rejects_malformed_values() {
+        let cases = [
+            String::new(),
+            "a".repeat(63),
+            "a".repeat(65),
+            format!("{}g", "a".repeat(63)),
+            "a".repeat(40),
+        ];
+        for input in &cases {
+            assert!(
+                matches!(
+                    parse_fingerprint(input),
+                    Err(TrustError::InvalidFingerprint(_))
+                ),
+                "{input:?} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn known_peers_skips_malformed_lines() {
+        let dir = tempdir();
+        let path = dir.path().join("known_peers");
+        let text = format!(
+            "# a comment\n\n   \n{FP_B} \n{bad_fp} carol\n{FP_A} bo\x07b\n{FP_A} bob\n",
+            bad_fp = "a".repeat(63),
+        );
+        std::fs::write(&path, text).unwrap();
+        let s = store(dir.path(), false, &[]);
+        let entries = s.entries().unwrap();
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].name, "bob");
+        assert_eq!(entries[0].fingerprint, FP_A);
+        assert!(matches!(entries[0].source, EntrySource::KnownPeers));
+    }
+
+    #[test]
+    fn missing_known_peers_file_is_empty() {
+        let dir = tempdir();
+        let s = store(dir.path(), false, &[]);
+        assert!(s.entries().unwrap().is_empty());
+    }
 }
