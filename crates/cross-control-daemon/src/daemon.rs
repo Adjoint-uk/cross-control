@@ -1326,15 +1326,7 @@ impl Daemon {
     }
 
     fn is_release_hotkey_pressed(&self) -> bool {
-        let hotkey = &self.config.input.release_hotkey;
-        if hotkey.len() > self.hotkey_pressed.len() {
-            return false;
-        }
-        hotkey.iter().all(|key_name| {
-            self.hotkey_pressed
-                .iter()
-                .any(|pressed| format!("{pressed:?}") == *key_name)
-        })
+        release_hotkey_held(&self.config.input.release_hotkey, &self.hotkey_pressed)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -2148,9 +2140,37 @@ async fn perform_handshake_initiator(
     Ok(session)
 }
 
+/// True when every key named in `hotkey` is in `pressed`. An empty hotkey is
+/// never held: `all` over nothing is true, which would drop control on every
+/// captured event.
+fn release_hotkey_held(hotkey: &[String], pressed: &[KeyCode]) -> bool {
+    if hotkey.is_empty() || hotkey.len() > pressed.len() {
+        return false;
+    }
+    hotkey
+        .iter()
+        .all(|name| pressed.iter().any(|p| format!("{p:?}") == *name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_release_hotkey_is_never_held() {
+        assert!(!release_hotkey_held(&[], &[]));
+        assert!(!release_hotkey_held(&[], &[KeyCode::KeyA]));
+    }
+
+    #[test]
+    fn release_hotkey_needs_every_key() {
+        let hotkey = ["LeftCtrl".to_string(), "Escape".to_string()];
+        assert!(!release_hotkey_held(&hotkey, &[KeyCode::LeftCtrl]));
+        assert!(release_hotkey_held(
+            &hotkey,
+            &[KeyCode::Escape, KeyCode::LeftCtrl, KeyCode::KeyA]
+        ));
+    }
 
     #[test]
     fn both_sides_keep_the_same_duplicate_connection() {
