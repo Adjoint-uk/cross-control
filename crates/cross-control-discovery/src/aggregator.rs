@@ -241,6 +241,100 @@ impl Discovery for StaticDiscovery {
 mod tests {
     use super::*;
     use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    /// Test backend driven by the test: events sent on the handle returned by
+    /// [`ScriptedDiscovery::new`] come out of `browse`, so the test controls
+    /// the order in which backends report. `advertise` / `stop_advertising`
+    /// return a configured result and count their calls.
+    struct ScriptedDiscovery {
+        browse_rx: Option<mpsc::Receiver<DiscoveryEvent>>,
+        advertise_err: Option<String>,
+        stop_err: Option<String>,
+        advertise_calls: Arc<AtomicUsize>,
+        stop_calls: Arc<AtomicUsize>,
+    }
+
+    impl ScriptedDiscovery {
+        fn new() -> (Self, mpsc::Sender<DiscoveryEvent>) {
+            let (tx, rx) = mpsc::channel(16);
+            let backend = Self {
+                browse_rx: Some(rx),
+                advertise_err: None,
+                stop_err: None,
+                advertise_calls: Arc::new(AtomicUsize::new(0)),
+                stop_calls: Arc::new(AtomicUsize::new(0)),
+            };
+            (backend, tx)
+        }
+
+        fn failing_stop(mut self, msg: &str) -> Self {
+            self.stop_err = Some(msg.into());
+            self
+        }
+
+        fn stop_calls(&self) -> Arc<AtomicUsize> {
+            Arc::clone(&self.stop_calls)
+        }
+    }
+
+    #[async_trait]
+    impl Discovery for ScriptedDiscovery {
+        async fn advertise(
+            &mut self,
+            _machine_id: MachineId,
+            _name: &str,
+            _port: u16,
+        ) -> Result<(), DiscoveryError> {
+            self.advertise_calls.fetch_add(1, Ordering::SeqCst);
+            match &self.advertise_err {
+                Some(m) => Err(DiscoveryError::Registration(m.clone())),
+                None => Ok(()),
+            }
+        }
+
+        async fn stop_advertising(&mut self) -> Result<(), DiscoveryError> {
+            self.stop_calls.fetch_add(1, Ordering::SeqCst);
+            match &self.stop_err {
+                Some(m) => Err(DiscoveryError::Registration(m.clone())),
+                None => Ok(()),
+            }
+        }
+
+        async fn browse(&mut self) -> Result<mpsc::Receiver<DiscoveryEvent>, DiscoveryError> {
+            self.browse_rx
+                .take()
+                .ok_or_else(|| DiscoveryError::Browse("already browsing".into()))
+        }
+
+        async fn stop_browsing(&mut self) -> Result<(), DiscoveryError> {
+            Ok(())
+        }
+    }
+
+    const WAIT: Duration = Duration::from_secs(2);
+
+    async fn next_event(rx: &mut mpsc::Receiver<DiscoveryEvent>) -> DiscoveryEvent {
+        tokio::time::timeout(WAIT, rx.recv())
+            .await
+            .expect("timed out waiting for event")
+            .expect("channel closed")
+    }
+
+    /// Assert nothing is forwarded. Callers must first send a sentinel event
+    /// through the same pipeline and have received it, so that every earlier
+    /// event is known to have been processed (no sleeping).
+    fn assert_empty(rx: &mut mpsc::Receiver<DiscoveryEvent>) {
+        match rx.try_recv() {
+            Err(mpsc::error::TryRecvError::Empty) => {}
+            other => panic!("expected no event, got {other:?}"),
+        }
+    }
+
+    async fn send(tx: &mpsc::Sender<DiscoveryEvent>, ev: DiscoveryEvent) {
+        tx.send(ev).await.expect("send");
+    }
 
     fn peer(name: &str, port: u16) -> Peer {
         Peer {
@@ -302,5 +396,145 @@ mod tests {
             Err(_) | Ok(None) => {}
             Ok(Some(ev)) => panic!("expected no second event, got {ev:?}"),
         }
+    }
+
+    /// Two backends feeding one aggregator, plus a sentinel peer used to
+    /// flush each backend's events deterministically.
+    async fn two_backends() -> (
+        mpsc::Sender<DiscoveryEvent>,
+        mpsc::Sender<DiscoveryEvent>,
+        mpsc::Receiver<DiscoveryEvent>,
+    ) {
+        let (a, tx_a) = ScriptedDiscovery::new();
+        let (b, tx_b) = ScriptedDiscovery::new();
+        let mut agg = DiscoveryAggregator::new();
+        agg.push(Box::new(a));
+        agg.push(Box::new(b));
+        let rx = agg.browse().await.expect("browse");
+        (tx_a, tx_b, rx)
+    }
+
+    /// Send a fresh peer through `tx` and wait for it to come out, proving
+    /// that everything sent on `tx` before it has been processed.
+    async fn flush(tx: &mpsc::Sender<DiscoveryEvent>, rx: &mut mpsc::Receiver<DiscoveryEvent>) {
+        let sentinel = peer("sentinel", 9);
+        let id = sentinel.machine_id;
+        send(tx, DiscoveryEvent::PeerFound(sentinel)).await;
+        match next_event(rx).await {
+            DiscoveryEvent::PeerFound(p) => assert_eq!(p.machine_id, id),
+            other @ DiscoveryEvent::PeerLost(_) => panic!("expected sentinel, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn peer_lost_forwarded_only_when_last_backend_drops() {
+        let (tx_a, tx_b, mut rx) = two_backends().await;
+        let p = peer("p", 1);
+        let id = p.machine_id;
+
+        send(&tx_a, DiscoveryEvent::PeerFound(p.clone())).await;
+        match next_event(&mut rx).await {
+            DiscoveryEvent::PeerFound(f) => assert_eq!(f.machine_id, id),
+            other @ DiscoveryEvent::PeerLost(_) => panic!("expected PeerFound, got {other:?}"),
+        }
+        // Second backend finds it too; flush proves it was counted (and
+        // deduped) before we move on.
+        send(&tx_b, DiscoveryEvent::PeerFound(p.clone())).await;
+        flush(&tx_b, &mut rx).await;
+
+        // First backend loses it: still held by the second, so nothing out.
+        send(&tx_a, DiscoveryEvent::PeerLost(id)).await;
+        flush(&tx_a, &mut rx).await;
+        assert_empty(&mut rx);
+
+        // Second backend loses it: exactly one PeerLost.
+        send(&tx_b, DiscoveryEvent::PeerLost(id)).await;
+        match next_event(&mut rx).await {
+            DiscoveryEvent::PeerLost(l) => assert_eq!(l, id),
+            other @ DiscoveryEvent::PeerFound(_) => panic!("expected PeerLost, got {other:?}"),
+        }
+        flush(&tx_b, &mut rx).await;
+        assert_empty(&mut rx);
+    }
+
+    #[tokio::test]
+    async fn peer_lost_for_unknown_id_not_forwarded() {
+        let (tx_a, _tx_b, mut rx) = two_backends().await;
+        send(&tx_a, DiscoveryEvent::PeerLost(MachineId::new())).await;
+        flush(&tx_a, &mut rx).await;
+        assert_empty(&mut rx);
+    }
+
+    #[tokio::test]
+    async fn peer_found_again_after_lost_by_every_backend() {
+        let (tx_a, tx_b, mut rx) = two_backends().await;
+        let p = peer("p", 1);
+        let id = p.machine_id;
+
+        send(&tx_a, DiscoveryEvent::PeerFound(p.clone())).await;
+        assert!(matches!(
+            next_event(&mut rx).await,
+            DiscoveryEvent::PeerFound(_)
+        ));
+        send(&tx_b, DiscoveryEvent::PeerFound(p.clone())).await;
+        flush(&tx_b, &mut rx).await;
+
+        send(&tx_a, DiscoveryEvent::PeerLost(id)).await;
+        flush(&tx_a, &mut rx).await;
+        send(&tx_b, DiscoveryEvent::PeerLost(id)).await;
+        match next_event(&mut rx).await {
+            DiscoveryEvent::PeerLost(l) => assert_eq!(l, id),
+            other @ DiscoveryEvent::PeerFound(_) => panic!("expected PeerLost, got {other:?}"),
+        }
+
+        // Found again after every backend dropped it: forwarded again.
+        send(&tx_a, DiscoveryEvent::PeerFound(p.clone())).await;
+        match next_event(&mut rx).await {
+            DiscoveryEvent::PeerFound(f) => assert_eq!(f.machine_id, id),
+            other @ DiscoveryEvent::PeerLost(_) => panic!("expected PeerFound, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_advertising_continues_after_error_and_returns_first() {
+        let (a, _tx_a) = ScriptedDiscovery::new();
+        let a = a.failing_stop("first failed");
+        let (b, _tx_b) = ScriptedDiscovery::new();
+        let b = b.failing_stop("second failed");
+        let (c, _tx_c) = ScriptedDiscovery::new();
+        let calls = [a.stop_calls(), b.stop_calls(), c.stop_calls()];
+
+        let mut agg = DiscoveryAggregator::new();
+        agg.push(Box::new(a));
+        agg.push(Box::new(b));
+        agg.push(Box::new(c));
+
+        let err = agg.stop_advertising().await.expect_err("should fail");
+        assert!(
+            matches!(&err, DiscoveryError::Registration(m) if m == "first failed"),
+            "expected the first error, got {err:?}"
+        );
+        for (i, c) in calls.iter().enumerate() {
+            assert_eq!(
+                c.load(Ordering::SeqCst),
+                1,
+                "backend {i} stop_advertising calls"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn advertise_error_is_returned() {
+        let (mut a, _tx_a) = ScriptedDiscovery::new();
+        a.advertise_err = Some("boom".into());
+        let calls = Arc::clone(&a.advertise_calls);
+        let mut agg = DiscoveryAggregator::new();
+        agg.push(Box::new(a));
+        let err = agg
+            .advertise(MachineId::new(), "m", 1)
+            .await
+            .expect_err("should fail");
+        assert!(matches!(&err, DiscoveryError::Registration(m) if m == "boom"));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }
