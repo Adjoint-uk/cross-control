@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An empty `identity.name` is rejected.** A blank name (`name = ""`) made the machine unaddressable for `pair` and trust entries, and `config check` said OK. Config validation now refuses it and names the field.
 - **A bad `release_hotkey` is rejected instead of failing silently.** An empty `[input] release_hotkey` made every captured event count as the hotkey and dropped control at once, and a misspelt key name (`"Ctrl"`, `"F-12"`) could never match, leaving no way to take control back from the keyboard while `config check` said OK. Config validation now refuses both and names the bad entry, and an empty hotkey is never reported as pressed.
 - **mDNS advertisements carry the real protocol version.** The `proto` TXT record said `0.1` whatever the protocol was; it now matches the protocol version (0.3), which helps when debugging with `avahi-browse`. `peer_from_info` now has unit tests.
 - **`config check` rejects settings that failed only at startup or were silently ignored.** A `daemon.bind` that is not an IP address, a zero `daemon.screen_width` or `screen_height`, and a `[[screens]]` `address` that is not an IP or `ip:port` (hostnames are not supported) are now errors naming the field.
