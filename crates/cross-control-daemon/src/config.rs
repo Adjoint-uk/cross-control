@@ -66,6 +66,12 @@ impl Config {
                 d.bind
             ));
         }
+        if !is_log_level(&d.log_level) {
+            return Err(format!(
+                "daemon.log_level \"{}\" is not a log level; use one of error, warn, info, debug, trace, off",
+                d.log_level
+            ));
+        }
         if d.screen_width == 0 {
             return Err("daemon.screen_width is 0; it must be > 0".to_string());
         }
@@ -424,6 +430,13 @@ fn default_true() -> bool {
     true
 }
 
+/// Whether `level` names a tracing level (case-insensitive).
+fn is_log_level(level: &str) -> bool {
+    ["error", "warn", "info", "debug", "trace", "off"]
+        .iter()
+        .any(|l| l.eq_ignore_ascii_case(level))
+}
+
 fn default_log_level() -> String {
     "info".to_string()
 }
@@ -593,6 +606,16 @@ position = "Right"
     #[test]
     fn default_config_validates() {
         assert!(Config::default().validate().is_ok());
+    }
+
+    #[test]
+    fn bad_log_level_rejected() {
+        let mut config = Config::default();
+        config.daemon.log_level = "loud".to_string();
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("daemon.log_level"), "{err}");
+        config.daemon.log_level = "DEBUG".to_string();
+        assert!(config.validate().is_ok());
     }
 
     #[test]

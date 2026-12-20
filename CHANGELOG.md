@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`daemon.log_level` now takes effect.** It was parsed but never used, so only `RUST_LOG` changed the log level. `cross-control start` now uses it when `RUST_LOG` is unset (`RUST_LOG` still wins), and config validation rejects anything but error, warn, info, debug, trace or off.
 - **An empty `identity.name` is rejected.** A blank name (`name = ""`) made the machine unaddressable for `pair` and trust entries, and `config check` said OK. Config validation now refuses it and names the field.
 - **A bad `release_hotkey` is rejected instead of failing silently.** An empty `[input] release_hotkey` made every captured event count as the hotkey and dropped control at once, and a misspelt key name (`"Ctrl"`, `"F-12"`) could never match, leaving no way to take control back from the keyboard while `config check` said OK. Config validation now refuses both and names the bad entry, and an empty hotkey is never reported as pressed.
 - **mDNS advertisements carry the real protocol version.** The `proto` TXT record said `0.1` whatever the protocol was; it now matches the protocol version (0.3), which helps when debugging with `avahi-browse`. `peer_from_info` now has unit tests.

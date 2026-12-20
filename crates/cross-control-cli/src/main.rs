@@ -158,17 +158,30 @@ pub(crate) struct Ctx {
     pub json: bool,
 }
 
+/// The log filter used when `RUST_LOG` is unset: the configured
+/// `daemon.log_level` for the daemon, `warn` for one-shot commands.
+fn default_log_level(config_level: Option<&str>) -> String {
+    config_level.unwrap_or("warn").to_ascii_lowercase()
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
 
     // Logs go to stderr so stdout stays clean for `--json`. Only the daemon
     // is chatty by default; one-shot commands log warnings and errors.
-    let default_level = if matches!(cli.command, Commands::Start) {
-        "info"
+    // For `start`, `daemon.log_level` replaces the default; `RUST_LOG` wins.
+    let config_level = if matches!(cli.command, Commands::Start) {
+        let ctx = Ctx {
+            config_path: cli.config.clone(),
+            json: cli.json,
+        };
+        // A broken config is reported by `start` itself.
+        ctx.config().ok().map(|c| c.daemon.log_level)
     } else {
-        "warn"
+        None
     };
+    let default_level = default_log_level(config_level.as_deref());
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         // No colour codes in log files (e.g. under `cross-controlw`).
@@ -210,6 +223,12 @@ async fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_log_level_sets_default_filter() {
+        assert_eq!(default_log_level(None), "warn");
+        assert_eq!(default_log_level(Some("Debug")), "debug");
+    }
 
     #[test]
     fn help_text_lists_every_exit_code() {
