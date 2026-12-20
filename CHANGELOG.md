@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A bad `release_hotkey` is rejected instead of failing silently.** An empty `[input] release_hotkey` made every captured event count as the hotkey and dropped control at once, and a misspelt key name (`"Ctrl"`, `"F-12"`) could never match, leaving no way to take control back from the keyboard while `config check` said OK. Config validation now refuses both and names the bad entry, and an empty hotkey is never reported as pressed.
 - **mDNS advertisements carry the real protocol version.** The `proto` TXT record said `0.1` whatever the protocol was; it now matches the protocol version (0.3), which helps when debugging with `avahi-browse`. `peer_from_info` now has unit tests.
+- **`config check` rejects settings that failed only at startup or were silently ignored.** A `daemon.bind` that is not an IP address, a zero `daemon.screen_width` or `screen_height`, and a `[[screens]]` `address` that is not an IP or `ip:port` (hostnames are not supported) are now errors naming the field.
 - **A failed Leave no longer leaves a session stuck as controlling.** If the peer was already gone when control was released, the session kept its input stream and stayed `Controlling` while the daemon thought it was idle, so a later hand-off with that peer could be refused as busy. The session now always returns to idle, and the failed send is logged as a warning.
 - **Machines on different protocol versions are refused clearly.** Before 1.0 every protocol minor version has changed the wire format, but only the major version was compared, so two machines on, say, 0.2 and 0.3 connected and then failed with decoding errors. Peers must now match the protocol version exactly while it is 0.x ([ADR 0004](docs/adr/0004-protocol-freeze.md)). The refusing machine tells the other which version it speaks, both sides log an error naming both versions, and `pair` says so instead of claiming the other machine does not trust this one. 0.5.0 speaks protocol 0.3, like 0.3.0 and 0.4.0, so it still works with them.
 
@@ -18,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Arch Linux package (`cross-control-bin`, for the AUR).** `packaging/aur/` holds a `PKGBUILD` that installs the release binary, the udev rule and boot-time `uinput` loading, like the `.deb` and `.rpm`. The release workflow builds and installs it in an Arch container before publishing, updates it in the packaging pull request, and pushes it to the AUR when the repository has an `AUR_SSH_PRIVATE_KEY` secret (see [docs/releasing.md](docs/releasing.md)).
 - **`status` shows each peer's protocol version**, and lists peers refused for speaking another version (`refused` in `--json`). **`doctor` reports this machine's protocol version**, and fails when the running daemon has refused a peer for its version.
+- **Tests for session hand-off rules.** The `SessionState` predicates (who may start or accept a hand-off, and which states are active) and the state names shown by `status` and `--json` now have unit tests, so a change to them fails CI.
 
 ### Tests
 
