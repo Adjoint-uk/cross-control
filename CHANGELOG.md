@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- **Protocol spec covers liveness, limits, session states and discovery.** [docs/protocol.md](docs/protocol.md) now explains that each stream carries one message type directly (the `Message` envelope is not sent), lists the clipboard formats and size cap, tabulates the keep-alive, idle, ping, silence and `Enter` timeouts by constant name, lists the session states and their `Enter`/`EnterAck`/`EnterReject`/`Leave` transitions, and describes the mDNS advertisement.
 - **Troubleshooting entry for protocol version mismatch.** [docs/setup-guide.md](docs/setup-guide.md) now says what `pair`, `status` and `doctor` show when two machines run different cross-control releases, and how to fix it.
 
 ## [0.4.0] - 2026-12-04
