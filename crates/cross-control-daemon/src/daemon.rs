@@ -1277,7 +1277,9 @@ impl Daemon {
             if let Some(session) = self.sessions.get_mut(&peer_id) {
                 // The edge and position are not used for routing here: the
                 // remote just stops being controlled.
-                let _ = session.leave(ScreenEdge::Left, 0);
+                if let Err(e) = session.leave(ScreenEdge::Left, 0) {
+                    warn!(peer = %peer_id, error = %e, "failed to send Leave");
+                }
             }
             let _ = self.capture.release().await;
             self.center_cursor();
