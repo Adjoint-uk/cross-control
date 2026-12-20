@@ -186,6 +186,130 @@ pub enum KeyCode {
     Unknown(u32),
 }
 
+impl KeyCode {
+    /// Every named key, i.e. every variant except [`KeyCode::Unknown`].
+    const NAMED: &'static [KeyCode] = &[
+        KeyCode::KeyA,
+        KeyCode::KeyB,
+        KeyCode::KeyC,
+        KeyCode::KeyD,
+        KeyCode::KeyE,
+        KeyCode::KeyF,
+        KeyCode::KeyG,
+        KeyCode::KeyH,
+        KeyCode::KeyI,
+        KeyCode::KeyJ,
+        KeyCode::KeyK,
+        KeyCode::KeyL,
+        KeyCode::KeyM,
+        KeyCode::KeyN,
+        KeyCode::KeyO,
+        KeyCode::KeyP,
+        KeyCode::KeyQ,
+        KeyCode::KeyR,
+        KeyCode::KeyS,
+        KeyCode::KeyT,
+        KeyCode::KeyU,
+        KeyCode::KeyV,
+        KeyCode::KeyW,
+        KeyCode::KeyX,
+        KeyCode::KeyY,
+        KeyCode::KeyZ,
+        KeyCode::Digit0,
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+        KeyCode::Digit9,
+        KeyCode::F1,
+        KeyCode::F2,
+        KeyCode::F3,
+        KeyCode::F4,
+        KeyCode::F5,
+        KeyCode::F6,
+        KeyCode::F7,
+        KeyCode::F8,
+        KeyCode::F9,
+        KeyCode::F10,
+        KeyCode::F11,
+        KeyCode::F12,
+        KeyCode::LeftShift,
+        KeyCode::RightShift,
+        KeyCode::LeftCtrl,
+        KeyCode::RightCtrl,
+        KeyCode::LeftAlt,
+        KeyCode::RightAlt,
+        KeyCode::LeftMeta,
+        KeyCode::RightMeta,
+        KeyCode::Enter,
+        KeyCode::Escape,
+        KeyCode::Backspace,
+        KeyCode::Tab,
+        KeyCode::Space,
+        KeyCode::CapsLock,
+        KeyCode::PrintScreen,
+        KeyCode::ScrollLock,
+        KeyCode::Pause,
+        KeyCode::Insert,
+        KeyCode::Delete,
+        KeyCode::Home,
+        KeyCode::End,
+        KeyCode::PageUp,
+        KeyCode::PageDown,
+        KeyCode::ArrowUp,
+        KeyCode::ArrowDown,
+        KeyCode::ArrowLeft,
+        KeyCode::ArrowRight,
+        KeyCode::Minus,
+        KeyCode::Equal,
+        KeyCode::BracketLeft,
+        KeyCode::BracketRight,
+        KeyCode::Backslash,
+        KeyCode::Semicolon,
+        KeyCode::Quote,
+        KeyCode::Backquote,
+        KeyCode::Comma,
+        KeyCode::Period,
+        KeyCode::Slash,
+        KeyCode::NumLock,
+        KeyCode::NumpadDivide,
+        KeyCode::NumpadMultiply,
+        KeyCode::NumpadSubtract,
+        KeyCode::NumpadAdd,
+        KeyCode::NumpadEnter,
+        KeyCode::Numpad0,
+        KeyCode::Numpad1,
+        KeyCode::Numpad2,
+        KeyCode::Numpad3,
+        KeyCode::Numpad4,
+        KeyCode::Numpad5,
+        KeyCode::Numpad6,
+        KeyCode::Numpad7,
+        KeyCode::Numpad8,
+        KeyCode::Numpad9,
+        KeyCode::NumpadDecimal,
+        KeyCode::Mute,
+        KeyCode::VolumeUp,
+        KeyCode::VolumeDown,
+    ];
+
+    /// Looks up a key by its variant name, e.g. `"LeftCtrl"` or `"F12"`.
+    ///
+    /// These are the names used in `[input] release_hotkey`. Returns `None`
+    /// for anything else, including `Unknown`, which has no name.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<KeyCode> {
+        Self::NAMED
+            .iter()
+            .copied()
+            .find(|k| format!("{k:?}") == name)
+    }
+}
+
 /// Mouse button identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Encode, Decode)]
 pub enum MouseButton {
@@ -217,6 +341,50 @@ pub enum ScrollDirection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_code_from_name_round_trips() {
+        let keys = [
+            KeyCode::KeyA,
+            KeyCode::KeyZ,
+            KeyCode::Digit0,
+            KeyCode::F1,
+            KeyCode::F12,
+            KeyCode::LeftShift,
+            KeyCode::RightCtrl,
+            KeyCode::LeftAlt,
+            KeyCode::RightMeta,
+            KeyCode::Escape,
+            KeyCode::Space,
+            KeyCode::ArrowRight,
+            KeyCode::Backquote,
+            KeyCode::NumpadDecimal,
+            KeyCode::VolumeDown,
+        ];
+        for k in keys {
+            assert_eq!(KeyCode::from_name(&format!("{k:?}")), Some(k));
+        }
+        for &k in KeyCode::NAMED {
+            assert_eq!(KeyCode::from_name(&format!("{k:?}")), Some(k));
+        }
+        assert_eq!(KeyCode::from_name("LeftCtrl"), Some(KeyCode::LeftCtrl));
+        assert_eq!(KeyCode::from_name("F12"), Some(KeyCode::F12));
+    }
+
+    #[test]
+    fn key_code_from_name_rejects_unknown_names() {
+        for bad in [
+            "Ctrl",
+            "",
+            "F-12",
+            "LeftControl",
+            "leftctrl",
+            "Unknown",
+            "Unknown(5)",
+        ] {
+            assert_eq!(KeyCode::from_name(bad), None, "{bad:?}");
+        }
+    }
 
     #[test]
     fn input_event_key_roundtrip() {

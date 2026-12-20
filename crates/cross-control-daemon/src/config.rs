@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 
+use cross_control_types::event::KeyCode;
 use cross_control_types::screen::{DisplayLayout, Position, ScreenGeometry};
 use serde::{Deserialize, Serialize};
 
@@ -108,6 +109,8 @@ impl Config {
                     .to_string(),
             );
         }
+
+        validate_release_hotkey(&self.input.release_hotkey)?;
 
         // Every declared monitor must have a non-zero size, or edge detection
         // against the combined desktop breaks.
@@ -429,6 +432,23 @@ fn default_name() -> String {
         .unwrap_or_else(|| "cross-control".to_string())
 }
 
+/// The release hotkey must be non-empty and name only real keys, or the user
+/// could never get control back from the keyboard.
+fn validate_release_hotkey(hotkey: &[String]) -> Result<(), String> {
+    if hotkey.is_empty() {
+        return Err("input.release_hotkey must name at least one key".to_string());
+    }
+    for name in hotkey {
+        if KeyCode::from_name(name).is_none() {
+            return Err(format!(
+                "input.release_hotkey has unknown key \"{name}\"; use key names such as \
+                 \"LeftCtrl\", \"LeftShift\", \"Escape\" or \"F12\""
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn default_release_hotkey() -> Vec<String> {
     vec![
         "LeftCtrl".to_string(),
@@ -673,6 +693,27 @@ position = "Right"
         // Port 0 asks the OS for a free port; the CLI integration tests rely on it.
         let mut config = Config::default();
         config.daemon.port = 0;
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn empty_release_hotkey_rejected() {
+        let mut config = Config::default();
+        config.input.release_hotkey = Vec::new();
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("release_hotkey"), "{err}");
+    }
+
+    #[test]
+    fn unknown_release_hotkey_name_rejected() {
+        for bad in ["Ctrl", "F-12", "LeftControl", ""] {
+            let mut config = Config::default();
+            config.input.release_hotkey = vec!["LeftCtrl".to_string(), bad.to_string()];
+            let err = config.validate().unwrap_err();
+            assert!(err.contains(&format!("\"{bad}\"")), "{err}");
+        }
+        let mut config = Config::default();
+        config.input.release_hotkey = vec!["LeftAlt".to_string(), "F12".to_string()];
         assert!(config.validate().is_ok());
     }
 
