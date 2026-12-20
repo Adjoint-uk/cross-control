@@ -114,7 +114,7 @@ Transitions:
   - `EnterReject`, or no answer within `ENTER_TIMEOUT` -> back to `Idle`. A late `EnterAck` after a timeout is treated as unsolicited.
 - **Accepting a hand-off:** only from `Idle` (`SessionState::can_enter_controlled`). The receiver sends `EnterAck` and moves to `Controlled`. In any other state it answers `EnterReject`. The daemon applies the same rule across all peers: a machine that is already controlling, controlled or waiting on an `Enter` with any peer rejects a new one.
   - If both machines send `Enter` at once, the machine with the lower `MachineId` keeps its hand-off and rejects the other's; the other cancels its own and accepts.
-- **Ending a hand-off:** `Leave` (sent or received) moves `Controlling` or `Controlled` back to `Idle`. A failed send also resets the session to `Idle`.
+- **Ending a hand-off:** `Leave` (sent or received) moves `Controlling` or `Controlled` back to `Idle`. If sending input fails while controlling, the daemon gives control back and the session resets to `Idle`.
 - **Closing:** `Bye` (sent or received), or a dropped connection, ends the session; a graceful local disconnect passes through `Disconnecting`.
 
 ## Discovery advertisement
@@ -134,7 +134,7 @@ TXT records:
 | `name` | Human-readable machine name |
 | `proto` | Protocol version |
 
-`id` and `fp` let the daemon decide whether a discovered peer is trusted before it opens a QUIC connection. Discovery only finds addresses: trust still comes from fingerprint pinning, and the `Hello`/`Welcome` exchange still checks the protocol version ([Version Negotiation](#version-negotiation)). Treat `proto` as informational, not as a replacement for that check.
+`id` and `fp` are hints the daemon can use before it opens a QUIC connection. TXT records are not authenticated, so discovery only finds addresses: the TLS certificate presented on connect is checked against the fingerprint trusted for that name, and the `Hello`/`Welcome` exchange still checks the protocol version ([Version Negotiation](#version-negotiation)). Treat `proto` as informational, not as a replacement for that check.
 
 ## Version Negotiation
 
