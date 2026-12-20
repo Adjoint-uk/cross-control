@@ -124,6 +124,9 @@ impl Config {
         }
 
         self.validate_daemon_settings()?;
+        if me.trim().is_empty() {
+            return Err("identity.name is empty; set a name that identifies this machine".into());
+        }
 
         // Direct neighbors: names must be present, unique, and distinct from
         // this machine.
@@ -472,6 +475,19 @@ fn default_screen_height() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_rejects_empty_identity_name() {
+        for name in ["", "   "] {
+            let mut cfg = Config::default();
+            cfg.identity.name = name.to_string();
+            let err = cfg.validate().unwrap_err();
+            assert!(err.contains("identity.name"), "{err}");
+        }
+        let mut cfg = Config::default();
+        cfg.identity.name = "desk".to_string();
+        assert!(cfg.validate().is_ok());
+    }
 
     #[test]
     fn input_backend_parses_and_defaults_to_auto() {
