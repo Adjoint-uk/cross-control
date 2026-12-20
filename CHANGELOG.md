@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Arch Linux package (`cross-control-bin`, for the AUR).** `packaging/aur/` holds a `PKGBUILD` that installs the release binary, the udev rule and boot-time `uinput` loading, like the `.deb` and `.rpm`. The release workflow builds and installs it in an Arch container before publishing, updates it in the packaging pull request, and pushes it to the AUR when the repository has an `AUR_SSH_PRIVATE_KEY` secret (see [docs/releasing.md](docs/releasing.md)).
 - **`status` shows each peer's protocol version**, and lists peers refused for speaking another version (`refused` in `--json`). **`doctor` reports this machine's protocol version**, and fails when the running daemon has refused a peer for its version.
 
+### Tests
+
+- **Discovery aggregator tests cover lost-peer handling.** `PeerLost` is forwarded only when the last backend drops a peer, never for an unknown id, a peer found again after being lost is forwarded again, and `stop_advertising` keeps going after a backend error and returns the first one.
+
 ### Documentation
 
 - **Troubleshooting entry for protocol version mismatch.** [docs/setup-guide.md](docs/setup-guide.md) now says what `pair`, `status` and `doctor` show when two machines run different cross-control releases, and how to fix it.
