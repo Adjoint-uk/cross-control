@@ -56,9 +56,6 @@ impl Config {
     /// Checks `[daemon]` settings that would otherwise fail only at startup.
     fn validate_daemon_settings(&self) -> Result<(), String> {
         let d = &self.daemon;
-        if d.port == 0 {
-            return Err("daemon.port is 0; use a port between 1 and 65535".to_string());
-        }
         if format!("{}:{}", d.bind, d.port)
             .parse::<SocketAddr>()
             .is_err()
@@ -672,11 +669,11 @@ position = "Right"
     }
 
     #[test]
-    fn zero_daemon_port_rejected() {
+    fn zero_daemon_port_allowed_for_ephemeral_bind() {
+        // Port 0 asks the OS for a free port; the CLI integration tests rely on it.
         let mut config = Config::default();
         config.daemon.port = 0;
-        let err = config.validate().unwrap_err();
-        assert!(err.contains("daemon.port"), "{err}");
+        assert!(config.validate().is_ok());
     }
 
     #[test]
