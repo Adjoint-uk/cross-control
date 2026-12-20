@@ -1,0 +1,25 @@
+# The gate list: paths only Chris merges. Agent PRs that touch a path with an owner here wait for him;
+# everything else auto-merges once its checks pass (auto-merge-low-risk.yml reads this file from main).
+# On a paid GitHub plan, a ruleset with "Require review from Code Owners" enforces the same list unchanged.
+# This file is under .github/, so it guards itself. Rule: Adjoint-uk/adjoint-ops CLAUDE.md "Auto-merge throughout".
+# Patterns: /dir/ = that folder, /path/file = that file, name = that name at any depth. Last match wins.
+
+# Workflows, including the auto-merge gate itself.
+/.github/  @cptfinch
+
+# Agent rules and legal text.
+CLAUDE.md  @cptfinch
+AGENTS.md  @cptfinch
+SECURITY  @cptfinch
+SECURITY.md  @cptfinch
+DISCLAIMER  @cptfinch
+DISCLAIMER.md  @cptfinch
+LICENSE  @cptfinch
+LICENSE.md  @cptfinch
+CODE_OF_CONDUCT  @cptfinch
+CODE_OF_CONDUCT.md  @cptfinch
+
+# Production site, architecture decisions, build scripts.
+/site/  @cptfinch
+/docs/adr/  @cptfinch
+build.rs  @cptfinch
