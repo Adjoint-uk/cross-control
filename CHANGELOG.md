@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **mDNS advertisements carry the real protocol version.** The `proto` TXT record said `0.1` whatever the protocol was; it now matches the protocol version (0.3), which helps when debugging with `avahi-browse`. `peer_from_info` now has unit tests.
 - **Machines on different protocol versions are refused clearly.** Before 1.0 every protocol minor version has changed the wire format, but only the major version was compared, so two machines on, say, 0.2 and 0.3 connected and then failed with decoding errors. Peers must now match the protocol version exactly while it is 0.x ([ADR 0004](docs/adr/0004-protocol-freeze.md)). The refusing machine tells the other which version it speaks, both sides log an error naming both versions, and `pair` says so instead of claiming the other machine does not trust this one. 0.5.0 speaks protocol 0.3, like 0.3.0 and 0.4.0, so it still works with them.
 
 ### Added
