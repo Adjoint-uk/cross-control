@@ -126,4 +126,35 @@ mod tests {
         assert_eq!(content.as_text(), None);
         assert_eq!(content.as_html(), None);
     }
+
+    #[test]
+    fn invalid_utf8_gives_none_for_text_and_html() {
+        let bad = vec![0xFF, 0xFE, 0xFD];
+        let text = ClipboardContent {
+            format: ClipboardFormat::PlainText,
+            data: bad.clone(),
+        };
+        assert_eq!(text.as_text(), None);
+        let html = ClipboardContent {
+            format: ClipboardFormat::Html,
+            data: bad,
+        };
+        assert_eq!(html.as_html(), None);
+    }
+
+    #[test]
+    fn as_text_is_none_for_html_item() {
+        let content = ClipboardContent::html("<b>hi</b>");
+        assert_eq!(content.as_text(), None);
+    }
+
+    #[test]
+    fn empty_data_is_empty_string_with_zero_size() {
+        let text = ClipboardContent::text("");
+        assert_eq!(text.as_text(), Some(""));
+        assert_eq!(text.size(), 0);
+        let html = ClipboardContent::html("");
+        assert_eq!(html.as_html(), Some(""));
+        assert_eq!(html.size(), 0);
+    }
 }
