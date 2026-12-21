@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- **Version-mismatch close reasons have loopback tests.** `close_reason` and `refused_version` are `None` before any close, report the version after a `close_with_reason` carrying the mismatch prefix, and report any other reason with `refused_version` still `None` (#107).
 - **QUIC framing error paths have tests.** On a loopback connection, a clean finish before any frame gives `None`, a length prefix above `MAX_MESSAGE_SIZE` is refused as a deserialisation error without waiting for or allocating the claimed payload, a stream finished mid-payload gives `StreamClosed`, and an oversized message is refused by `MessageSender::send` and `QueuedSender::send` with a serialisation error and sends nothing.
 - **Windows and macOS key maps are checked against every named key.** `KeyCode::named()` is now public, and new tests fail if any named key has no scan code (`win32_map`) or no `kVK_*` code (`mac_map`), so a key added later cannot be silently dropped on those platforms.
 - **Config and identity loading errors have tests.** A missing explicit config path, invalid TOML and a failed validation each give their own message; `identity.cert` without `identity.key` is refused; configured identity files are read as given and a missing one names the setting and path (#99).
