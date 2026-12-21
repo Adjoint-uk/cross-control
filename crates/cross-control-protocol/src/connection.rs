@@ -158,6 +158,16 @@ impl MessageSender {
         Ok(())
     }
 
+    /// Write raw bytes with no framing. Test-only: lets integration tests
+    /// send malformed frames to exercise [`MessageReceiver::recv`] error paths.
+    #[doc(hidden)]
+    pub async fn send_raw_for_test(&mut self, bytes: &[u8]) -> Result<(), ProtocolError> {
+        self.stream
+            .write_all(bytes)
+            .await
+            .map_err(|e| ProtocolError::Connection(e.to_string()))
+    }
+
     /// Finish the stream (signal no more data).
     pub fn finish(mut self) -> Result<(), ProtocolError> {
         self.stream
