@@ -383,3 +383,116 @@ async fn queued_sender_reports_backpressure_instead_of_blocking() {
         Err(cross_control_protocol::ProtocolError::Serialization(_))
     ));
 }
+
+// --- close_reason / refused_version on loopback ---
+
+/// Set up a loopback pair. The server side runs `on_server` on the accepted
+/// connection and then keeps it alive until the client is done.
+async fn close_reason_pair<F>(
+    on_server: F,
+) -> (
+    cross_control_protocol::QuicTransport,
+    cross_control_protocol::PeerConnection,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+)
+where
+    F: FnOnce(&cross_control_protocol::PeerConnection) + Send + 'static,
+{
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    let cert = cross_control_certgen::generate_certificate("localhost").unwrap();
+    let transport = cross_control_protocol::QuicTransport::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        &cert.cert_pem,
+        &cert.key_pem,
+    )
+    .unwrap();
+    let server_addr = transport.local_addr().unwrap();
+
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        let conn = transport.accept().await.unwrap();
+        on_server(&conn);
+        let _ = done_rx.await;
+        transport.close();
+    });
+
+    let client_cert = cross_control_certgen::generate_certificate("localhost").unwrap();
+    let client = cross_control_protocol::QuicTransport::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        &client_cert.cert_pem,
+        &client_cert.key_pem,
+    )
+    .unwrap();
+    let conn = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        client.connect(server_addr, "localhost"),
+    )
+    .await
+    .expect("connect should not time out")
+    .unwrap();
+    (client, conn, done_tx, server)
+}
+
+#[tokio::test]
+async fn close_reason_and_refused_version_are_none_before_close() {
+    let (_client, conn, done_tx, server) = close_reason_pair(|_| {}).await;
+
+    assert_eq!(conn.close_reason(), None);
+    assert_eq!(conn.refused_version(), None);
+
+    let _ = done_tx.send(());
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn version_mismatch_close_reports_refused_version() {
+    let (_client, conn, done_tx, server) = close_reason_pair(|server_conn| {
+        server_conn.close_with_reason(&format!(
+            "{}0.9",
+            cross_control_protocol::VERSION_MISMATCH_REASON
+        ));
+    })
+    .await;
+
+    // The close is observed as a failed stream accept.
+    let res = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        conn.accept_control_stream(),
+    )
+    .await
+    .expect("close should be observed without timing out");
+    assert!(res.is_err(), "accept must fail once the peer closed");
+
+    assert_eq!(conn.refused_version().as_deref(), Some("0.9"));
+    assert_eq!(
+        conn.close_reason().as_deref(),
+        Some(format!("{}0.9", cross_control_protocol::VERSION_MISMATCH_REASON).as_str())
+    );
+
+    let _ = done_tx.send(());
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn other_close_reason_is_reported_without_refused_version() {
+    let (_client, conn, done_tx, server) = close_reason_pair(|server_conn| {
+        server_conn.close_with_reason("shutting down");
+    })
+    .await;
+
+    let res = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        conn.accept_control_stream(),
+    )
+    .await
+    .expect("close should be observed without timing out");
+    assert!(res.is_err(), "accept must fail once the peer closed");
+
+    assert_eq!(conn.close_reason().as_deref(), Some("shutting down"));
+    assert_eq!(conn.refused_version(), None);
+
+    let _ = done_tx.send(());
+    server.await.unwrap();
+}
