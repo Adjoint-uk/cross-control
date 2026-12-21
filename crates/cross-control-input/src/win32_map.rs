@@ -296,6 +296,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_named_key_has_a_scan_code() {
+        for &code in KeyCode::named() {
+            assert!(
+                !matches!(keystroke(code), KeyStroke::Scan { code: 0, .. }),
+                "{code:?} has no scan code"
+            );
+        }
+    }
+
+    #[test]
     fn every_named_key_round_trips_through_the_hook_path() {
         for &(code, scan) in SCAN_CODES {
             let back = key_from_hook(0, u32::from(scan & 0xFF), scan & EXT == EXT);
