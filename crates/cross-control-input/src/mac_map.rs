@@ -436,6 +436,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_named_key_has_a_keycode() {
+        for &code in KeyCode::named() {
+            assert!(keycode(code).is_some(), "{code:?} has no keycode");
+        }
+    }
+
+    #[test]
     fn every_named_key_round_trips() {
         for &(code, vk) in KEY_CODES {
             assert_eq!(keycode(code), Some(vk), "{code:?}");

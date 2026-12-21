@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- **Windows and macOS key maps are checked against every named key.** `KeyCode::named()` is now public, and new tests fail if any named key has no scan code (`win32_map`) or no `kVK_*` code (`mac_map`), so a key added later cannot be silently dropped on those platforms.
 - **Config and identity loading errors have tests.** A missing explicit config path, invalid TOML and a failed validation each give their own message; `identity.cert` without `identity.key` is refused; configured identity files are read as given and a missing one names the setting and path (#99).
 - **Control channel request handling has tests.** Ping answers with the PID and sends no event, stop sends `Shutdown` (and reports an error when the daemon is already stopping), unknown, malformed and empty requests are rejected without an event, and an oversized request line is never executed (#98).
 - **Clipboard non-UTF-8 handling and the mock input backends have tests.** `as_text` and `as_html` return `None` for invalid UTF-8 and for the wrong format, empty data is `Some("")` with size 0, and `MockCapture` (second `start`, barrier ids, unknown barrier, grab and release flags) and `MockEmulation` (device lifecycle, injected events, `warp_pointer` on readable and unreadable pointers) are covered (#91).
