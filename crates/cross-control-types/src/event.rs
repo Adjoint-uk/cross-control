@@ -188,6 +188,15 @@ pub enum KeyCode {
 
 impl KeyCode {
     /// Every named key, i.e. every variant except [`KeyCode::Unknown`].
+    ///
+    /// Platform key maps use this to check that no named key is left
+    /// without a mapping.
+    #[must_use]
+    pub fn named() -> &'static [KeyCode] {
+        Self::NAMED
+    }
+
+    /// Every named key, i.e. every variant except [`KeyCode::Unknown`].
     const NAMED: &'static [KeyCode] = &[
         KeyCode::KeyA,
         KeyCode::KeyB,
