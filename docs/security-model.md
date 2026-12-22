@@ -154,6 +154,10 @@ Combines the ADR 0002 table and its 2026-11 revisions.
   and when receiving; oversized content is dropped, not truncated
   (`config.rs`, `daemon.rs` `ClipboardMessage` handling). Clipboard messages
   share the control stream (ADR 0001, "Implementation notes").
+- The controlling machine's clipboard is offered on every crossing. The other
+  machine's clipboard is offered back only if it changed while it was
+  controlled, so what it held before stays there (`return_clipboard` in
+  `daemon.rs`).
 - A trusted peer can set this machine's clipboard. Content is not
   inspected or sanitised.
 

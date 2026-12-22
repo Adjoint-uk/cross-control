@@ -35,7 +35,7 @@ Other projects' columns come from their own READMEs and
 - **QUIC transport** - TLS 1.3 is built into the transport, and input events travel on their own stream, separate from control messages.
 - **Works on Wayland and X11** - on Linux, input is captured with evdev and injected with uinput, below the display server, so it works the same under any Wayland compositor or X11. It needs the `input` group and `/dev/uinput` rather than compositor support.
 - **Zero-config discovery** - machines find each other automatically via mDNS/DNS-SD, or you list addresses in the config.
-- **Clipboard sharing** - text, HTML and images, offered to the other machine each time the cursor crosses. See [platform notes](#platform-notes) for Wayland.
+- **Clipboard sharing** - text, HTML and images, offered to the other machine each time the cursor crosses; what you copy there comes back with the cursor. See [platform notes](#platform-notes) for Wayland.
 - **Edge switching** - move the cursor off a screen edge to control the machine on that side; multi-monitor desktops and chains of machines (`screen_adjacency`) are supported.
 - **Mutual authentication** - every peer proves it holds the key for a trusted certificate fingerprint; SSH-style pairing, no central authority, no way to turn verification off.
 - **Fast recovery** - a peer that sleeps or drops off the network is noticed within a few seconds and input comes back to the local machine; configured and mDNS-discovered peers are redialled automatically, backing off to once a minute.

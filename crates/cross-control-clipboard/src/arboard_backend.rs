@@ -24,7 +24,7 @@ use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 use tracing::{debug, warn};
 
-use crate::{ClipboardError, ClipboardProvider};
+use crate::{hash_of, ClipboardError, ClipboardProvider};
 
 /// Polling interval for `watch`. Tunable via [`ArboardClipboard::with_poll_interval`].
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -152,6 +152,24 @@ impl ClipboardProvider for ArboardClipboard {
         .map_err(|e| ClipboardError::Other(e.into()))?
     }
 
+    /// Text stands for the whole content when there is any; an image is hashed
+    /// as raw pixels, without encoding it.
+    async fn fingerprint(&self) -> Result<Option<u64>, ClipboardError> {
+        let inner = Arc::clone(&self.inner);
+        spawn_blocking(move || {
+            let mut guard = inner.lock().map_err(|_| ClipboardError::AccessDenied)?;
+            if let Some(text) = available(guard.get_text())? {
+                return Ok(Some(hash_of(&text)));
+            }
+            if let Some(image) = available(guard.get_image())? {
+                return Ok(Some(hash_of(&(image.width, image.height, &image.bytes))));
+            }
+            Ok(available(guard.get().html())?.map(|html| hash_of(&html)))
+        })
+        .await
+        .map_err(|e| ClipboardError::Other(e.into()))?
+    }
+
     async fn watch(&mut self) -> Result<mpsc::Receiver<ClipboardContent>, ClipboardError> {
         let (tx, rx) = mpsc::channel::<ClipboardContent>(8);
         let inner = Arc::clone(&self.inner);
@@ -207,6 +225,15 @@ impl Drop for ArboardClipboard {
     }
 }
 
+/// The content if the clipboard holds this format, `None` if it doesn't.
+fn available<T>(result: Result<T, arboard::Error>) -> Result<Option<T>, ClipboardError> {
+    match result {
+        Ok(content) => Ok(Some(content)),
+        Err(arboard::Error::ContentNotAvailable | arboard::Error::ConversionFailure) => Ok(None),
+        Err(e) => Err(map_arboard_error(e)),
+    }
+}
+
 /// Record `format` as available when the probe succeeded. A missing format
 /// (`ContentNotAvailable`) is skipped; any other error propagates.
 fn probe<T>(
@@ -214,14 +241,10 @@ fn probe<T>(
     format: ClipboardFormat,
     into: &mut Vec<ClipboardFormat>,
 ) -> Result<(), ClipboardError> {
-    match result {
-        Ok(_) => {
-            into.push(format);
-            Ok(())
-        }
-        Err(arboard::Error::ContentNotAvailable | arboard::Error::ConversionFailure) => Ok(()),
-        Err(e) => Err(map_arboard_error(e)),
+    if available(result)?.is_some() {
+        into.push(format);
     }
+    Ok(())
 }
 
 /// Encode raw RGBA8 pixels (row-major, 4 bytes/pixel) as PNG.
@@ -320,5 +343,27 @@ mod tests {
         );
         let text = cb.get_format(ClipboardFormat::PlainText).await;
         assert_eq!(text.expect("text").as_text(), Some("bold"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a display server"]
+    async fn fingerprint_changes_with_the_content() {
+        let mut cb = ArboardClipboard::new().expect("display available");
+        let red = rgba_to_png(1, 1, &[255, 0, 0, 255]).expect("encode");
+        let blue = rgba_to_png(1, 1, &[0, 0, 255, 255]).expect("encode");
+        let mut seen = Vec::new();
+        for content in [
+            ClipboardContent::text("one"),
+            ClipboardContent::text("two"),
+            ClipboardContent::png(red),
+            ClipboardContent::png(blue),
+            ClipboardContent::html("<b>x</b>"),
+        ] {
+            cb.set(content).await.expect("set");
+            let first = cb.fingerprint().await.expect("fingerprint");
+            assert_eq!(cb.fingerprint().await.expect("fingerprint"), first);
+            assert!(first.is_some() && !seen.contains(&first));
+            seen.push(first);
+        }
     }
 }
