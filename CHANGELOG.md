@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
 ### Fixed
 
 - **What you copy on the other machine comes back with the cursor.** The clipboard was sent only when control went out, so copying on the remote machine and pasting at home gave the old content. It is now offered when control returns, by crossing or by hotkey, if something was copied there meanwhile. A clipboard that only made the round trip is not sent back, so the original keeps all its formats. Both machines need the update.

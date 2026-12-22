@@ -1,6 +1,6 @@
 # cross-control
 
-> **Status: `0.4.0`.** The core KVM works end to end on Linux, with Windows and macOS as previews. Downloads for Linux, Windows and macOS are on the [releases page](https://github.com/Adjoint-uk/cross-control/releases). It is pre-1.0, so the wire protocol can still change between minor versions: upgrade every machine together.
+> **Status: `0.5.0`.** The core KVM works end to end on Linux, with Windows and macOS as previews. Downloads for Linux, Windows and macOS are on the [releases page](https://github.com/Adjoint-uk/cross-control/releases). It is pre-1.0, so the wire protocol can still change between minor versions: upgrade every machine together.
 
 **Share your keyboard and mouse across machines.** A modern, Rust-based virtual KVM that lets you seamlessly move your cursor between computers on the same network.
 
@@ -303,6 +303,7 @@ list is [GitHub Issues](https://github.com/Adjoint-uk/cross-control/issues);
 - [x] **0.2.0**: first downloads (signed provenance), Windows preview, mutual TLS with explicit trust, clipboard (text, HTML, images), multi-monitor, reconnect with backoff, `doctor`, start at login, scripting (`--json`, exit codes), wire-decoder fuzzing
 - [x] **0.3.0**: macOS preview with downloads for Apple silicon and Intel, start at login through launchd
 - [x] **0.4.0**: reliability: input released within seconds when a peer drops, Linux edge crossing that follows the real pointer, clipboard on pure Wayland, Homebrew/Scoop/.deb/.rpm packages
+- [x] **0.5.0**: clipboard that comes back with the cursor, clear refusal of untrusted and mismatched machines, stricter config checks, Arch Linux package
 - [ ] **Next**: physical two-machine sign-off on Linux, Windows and macOS
 - [ ] **1.0.0**: protocol freeze and version negotiation ([ADR 0004](docs/adr/0004-protocol-freeze.md)), documented security model, validated on real hardware
 
