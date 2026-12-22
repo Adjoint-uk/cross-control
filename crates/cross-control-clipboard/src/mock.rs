@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use cross_control_types::{ClipboardContent, ClipboardFormat};
 use tokio::sync::mpsc;
 
-use crate::{ClipboardError, ClipboardProvider};
+use crate::{hash_of, ClipboardError, ClipboardProvider};
 
 /// Shared in-memory clipboard. Cheap to clone; all clones see the same state.
 #[derive(Debug, Clone, Default)]
@@ -112,6 +112,10 @@ impl ClipboardProvider for MockClipboard {
             .lock()
             .map_err(|_| ClipboardError::AccessDenied)?;
         Ok(guard.iter().map(|c| c.format).collect())
+    }
+
+    async fn fingerprint(&self) -> Result<Option<u64>, ClipboardError> {
+        Ok(self.get().await.ok().map(|c| hash_of(&c.data)))
     }
 
     async fn watch(&mut self) -> Result<mpsc::Receiver<ClipboardContent>, ClipboardError> {

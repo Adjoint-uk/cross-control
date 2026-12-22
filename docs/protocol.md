@@ -40,7 +40,7 @@ A second implementation should follow the per-stream types above, not the `Messa
 4. **Device registration**: `DeviceAnnounce` for each input device
 5. **Active session**: Barrier crossings trigger `Enter`/`EnterAck`/`Leave`
 6. **Input forwarding**: `EventBatch` messages on unidirectional streams
-7. **Clipboard sync**: `Offer`/`Request`/`Data`, wrapped in `ControlMessage::Clipboard` on the control stream, on each machine switch
+7. **Clipboard sync**: `Offer`/`Request`/`Data`, wrapped in `ControlMessage::Clipboard` on the control stream. The controller offers its clipboard after `EnterAck`; the controlled machine offers its own after `Leave`, if something was copied there meanwhile
 8. **Disconnect**: `Bye` message for graceful shutdown
 
 ## Message Types

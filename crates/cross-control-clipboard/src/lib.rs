@@ -15,6 +15,15 @@
 use async_trait::async_trait;
 use cross_control_types::{ClipboardContent, ClipboardFormat};
 
+/// Hash used for [`ClipboardProvider::fingerprint`].
+#[cfg(any(feature = "arboard", feature = "mock"))]
+fn hash_of(content: &impl std::hash::Hash) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hasher = DefaultHasher::new();
+    content.hash(&mut hasher);
+    hasher.finish()
+}
+
 #[cfg(feature = "arboard")]
 pub mod arboard_backend;
 pub mod error;
@@ -57,6 +66,10 @@ pub trait ClipboardProvider: Send + Sync + 'static {
 
     /// List the formats currently available on the clipboard.
     async fn available_formats(&self) -> Result<Vec<ClipboardFormat>, ClipboardError>;
+
+    /// A value that changes when the clipboard content does, or `None` when it
+    /// is empty. Only meaningful within one process.
+    async fn fingerprint(&self) -> Result<Option<u64>, ClipboardError>;
 
     /// Watch for clipboard changes, notifying via the returned receiver.
     async fn watch(

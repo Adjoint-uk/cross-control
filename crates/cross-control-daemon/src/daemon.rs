@@ -283,12 +283,17 @@ pub struct Daemon {
     /// a peer surfaces via more than one discovery backend.
     dialed_addrs: Arc<Mutex<HashSet<SocketAddr>>>,
     /// Local clipboard backend, optional so headless or test daemons can
-    /// skip it. When `Some`, the daemon syncs the text clipboard on each
-    /// control hand-off.
+    /// skip it. When `Some`, the daemon syncs the clipboard on each control
+    /// hand-off, and back when control returns.
     clipboard: Option<Box<dyn ClipboardProvider>>,
     /// Plain text a peer sent, kept until its HTML version arrives so both
     /// can be put on the clipboard together.
     synced_text: Option<(MachineId, ClipboardContent)>,
+    /// Fingerprint of the clipboard when a peer took control of us, or after
+    /// a peer last set it. A different one means something was copied here.
+    clipboard_seen: Option<u64>,
+    /// The peer that last set our clipboard, and its fingerprint then.
+    clipboard_from: Option<(MachineId, u64)>,
     /// Latest status snapshot, shared with the file-writer task that the CLI
     /// reads. Updated on peer, focus, and latency changes.
     status_snapshot: Arc<Mutex<StatusSnapshot>>,
@@ -415,6 +420,8 @@ impl Daemon {
             dialed_addrs: Arc::new(Mutex::new(HashSet::new())),
             clipboard: None,
             synced_text: None,
+            clipboard_seen: None,
+            clipboard_from: None,
             status_snapshot: Arc::new(Mutex::new(StatusSnapshot::default())),
             refused: HashMap::new(),
             untrusted: Vec::new(),
@@ -449,8 +456,8 @@ impl Daemon {
     }
 
     /// Install a clipboard backend. When set, the daemon syncs the local
-    /// text clipboard to the remote peer on every control hand-off
-    /// (controller → controlled). Skip this call to run without clipboard
+    /// clipboard to the remote peer on every control hand-off, and gets back
+    /// what was copied there when control returns. Skip this call to run without clipboard
     /// sync — handy in headless tests.
     pub fn set_clipboard(&mut self, clipboard: Box<dyn ClipboardProvider>) {
         self.clipboard = Some(clipboard);
@@ -1479,10 +1486,40 @@ impl Daemon {
         }
     }
 
+    /// Fingerprint of the local clipboard, `None` if empty or unreadable.
+    async fn clipboard_fingerprint(&mut self) -> Option<u64> {
+        let clipboard = self.clipboard.as_ref()?;
+        match clipboard.fingerprint().await {
+            Ok(fingerprint) => fingerprint,
+            Err(e) => {
+                debug!(error = %e, "could not read the clipboard");
+                None
+            }
+        }
+    }
+
+    /// Offer the clipboard to the peer that just stopped controlling us, if
+    /// something was copied here meanwhile. Sending it back unchanged would
+    /// replace the peer's original with our copy, which has fewer formats.
+    async fn return_clipboard(&mut self, peer_id: MachineId) {
+        let now = self.clipboard_fingerprint().await;
+        if now.is_some() && now != self.clipboard_seen {
+            self.clipboard_seen = now;
+            self.offer_clipboard(peer_id).await;
+        }
+    }
+
     /// Read the local clipboard and send an `Offer` to the given peer.
     /// Silent no-op if no clipboard backend is installed, the clipboard is
-    /// empty, or the peer session is gone.
+    /// empty or still holds what that peer sent us, or the peer session is
+    /// gone.
     async fn offer_clipboard(&mut self, peer_id: MachineId) {
+        if let Some((from, fingerprint)) = self.clipboard_from {
+            if from == peer_id && self.clipboard_fingerprint().await == Some(fingerprint) {
+                debug!(peer = %peer_id, "the clipboard came from this peer; not offering it");
+                return;
+            }
+        }
         let Some(clipboard) = self.clipboard.as_ref() else {
             return;
         };
@@ -1583,6 +1620,14 @@ impl Daemon {
                 };
                 if let Err(e) = result {
                     warn!(peer = %peer_id, error = %e, "failed to set local clipboard");
+                    return;
+                }
+                self.clipboard_seen = self.clipboard_fingerprint().await;
+                self.clipboard_from = self.clipboard_seen.map(|f| (peer_id, f));
+                // The cursor went straight on to another peer (multi-hop):
+                // what was copied on this one goes with it.
+                if let Some(next) = self.controlling.filter(|next| *next != peer_id) {
+                    self.offer_clipboard(next).await;
                 }
             }
         }
@@ -1645,6 +1690,7 @@ impl Daemon {
         // The initiator opened a uni stream before sending Enter, but QUIC may
         // not have delivered the stream frame yet: accept it asynchronously.
         self.spawn_accept_input_stream(machine_id);
+        self.clipboard_seen = self.clipboard_fingerprint().await;
     }
 
     fn reject_enter(&mut self, machine_id: MachineId) {
@@ -1666,6 +1712,7 @@ impl Daemon {
         }
         if self.controlled_by == Some(machine_id) {
             self.end_controlled().await;
+            self.return_clipboard(machine_id).await;
         }
         if self.controlling != Some(machine_id) {
             return;
@@ -1742,6 +1789,7 @@ impl Daemon {
             if let Some(session) = self.sessions.get_mut(&machine_id) {
                 let _ = session.leave(edge, position);
             }
+            self.return_clipboard(machine_id).await;
             return;
         }
 

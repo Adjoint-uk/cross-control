@@ -691,6 +691,7 @@ async fn test_hotkey_release() {
 /// Handles for an N-daemon test cluster.
 struct TestCluster {
     feeds: Vec<mpsc::Sender<CapturedEvent>>,
+    clipboards: Vec<MockClipboard>,
     statuses: Vec<watch::Receiver<DaemonStatus>>,
     shutdowns: Vec<mpsc::Sender<DaemonEvent>>,
     handles: Vec<tokio::task::JoinHandle<()>>,
@@ -763,6 +764,7 @@ where
     std::fs::write(&known_peers, lines).unwrap();
 
     let mut feeds = Vec::new();
+    let mut clipboards = Vec::new();
     let mut statuses = Vec::new();
     let mut shutdowns = Vec::new();
     let mut handles = Vec::new();
@@ -798,6 +800,9 @@ where
             Box::new(emu),
         );
         daemon.set_local_devices(test_devices());
+        let clipboard = MockClipboard::new();
+        daemon.set_clipboard(Box::new(clipboard.clone()));
+        clipboards.push(clipboard);
         statuses.push(daemon.status_receiver());
         shutdowns.push(daemon.event_sender());
         feeds.push(feed);
@@ -833,6 +838,7 @@ where
 
     TestCluster {
         feeds,
+        clipboards,
         statuses,
         shutdowns,
         handles,
@@ -1119,6 +1125,10 @@ async fn test_multi_hop_a_to_b_to_c() {
     })
     .await
     .expect("B should be controlled by A");
+    cluster.clipboards[1]
+        .set(ClipboardContent::text("copied on B"))
+        .await
+        .unwrap();
 
     // Step 2: Push cursor down — B's bottom edge. B sends Leave with
     // edge=Bottom. A's adjacency map says (B, Bottom) → C.
@@ -1154,6 +1164,9 @@ async fn test_multi_hop_a_to_b_to_c() {
     })
     .await
     .expect("B should be released after multi-hop");
+
+    // What was copied on B follows the cursor to C, through A.
+    assert!(wait_for_text(&cluster.clipboards[2], "copied on B").await);
 
     cluster.shutdown().await;
 }
@@ -1359,6 +1372,96 @@ async fn test_clipboard_image_beats_html_without_text() {
         formats = pair.clipboard_b.available_formats().await.unwrap();
     }
     assert_eq!(formats, vec![ClipboardFormat::Png]);
+
+    pair.shutdown().await;
+}
+
+/// Wait up to 2 s for the clipboard to hold this text.
+async fn wait_for_text(clipboard: &MockClipboard, text: &str) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline {
+        if clipboard
+            .get()
+            .await
+            .is_ok_and(|c| c.as_text() == Some(text))
+        {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// Copy on the remote machine, take control back, paste at home.
+#[tokio::test]
+async fn test_clipboard_copied_while_controlled_comes_back() {
+    let mut pair = setup_pair().await;
+    pair.clipboard_a
+        .set(ClipboardContent::text("from A"))
+        .await
+        .unwrap();
+    drive_to_controlling(&mut pair).await;
+    assert!(wait_for_text(&pair.clipboard_b, "from A").await);
+
+    pair.clipboard_b
+        .set(ClipboardContent::text("copied on B"))
+        .await
+        .unwrap();
+    press_release_hotkey(&pair.feed_a).await;
+    assert!(wait_for_text(&pair.clipboard_a, "copied on B").await);
+
+    pair.shutdown().await;
+}
+
+/// The same when the cursor crosses back instead of the hotkey being used.
+#[tokio::test]
+async fn test_clipboard_comes_back_when_the_cursor_returns() {
+    let mut pair = setup_pair().await;
+    drive_to_controlling(&mut pair).await;
+    pair.clipboard_b
+        .set(ClipboardContent::text("copied on B"))
+        .await
+        .unwrap();
+
+    pair.feed_a.send(mouse(300, 0)).await.unwrap();
+    for _ in 0..5 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        pair.feed_a.send(mouse(-500, 0)).await.unwrap();
+    }
+    wait_for_status(&mut pair.status_a, Duration::from_secs(5), |s| {
+        s.controlling.is_none()
+    })
+    .await
+    .expect("the cursor should return to A");
+    assert!(wait_for_text(&pair.clipboard_a, "copied on B").await);
+
+    pair.shutdown().await;
+}
+
+/// Nothing copied on B: A keeps its original, with formats B never had, and
+/// what B already held does not travel to A.
+#[tokio::test]
+async fn test_clipboard_unchanged_while_controlled_stays_put() {
+    let mut pair = setup_pair().await;
+    let original = vec![
+        ClipboardContent::text("cell"),
+        ClipboardContent::png(vec![1, 2, 3]),
+    ];
+    pair.clipboard_a.copy_formats(original);
+    drive_to_controlling(&mut pair).await;
+    assert!(wait_for_text(&pair.clipboard_b, "cell").await);
+
+    press_release_hotkey(&pair.feed_a).await;
+    wait_for_status(&mut pair.status_a, Duration::from_secs(5), |s| {
+        s.controlling.is_none()
+    })
+    .await
+    .expect("hotkey should release control");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        pair.clipboard_a.available_formats().await.unwrap(),
+        vec![ClipboardFormat::PlainText, ClipboardFormat::Png]
+    );
 
     pair.shutdown().await;
 }
