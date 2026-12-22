@@ -1,0 +1,72 @@
+# Deletes branches whose pull request has been merged into the default branch.
+#
+# GitHub's own "Automatically delete head branches" setting is on, but it does nothing for PRs merged with a
+# workflow's token, which is how auto-merge-low-risk.yml merges. Those merges fire no pull_request or push event
+# either, so this sweeps on a schedule instead of reacting to the merge.
+#
+# A branch goes only if its tip is exactly the commit that was merged into the default branch. It stays if it has newer commits,
+# if its PR was closed without merging, if it never had a PR, if an open PR uses it (as head or base), or if it is
+# in KEEP. A deleted branch can be brought back with "Restore branch" on its PR.
+name: delete-merged-branches
+
+on:
+  schedule:
+    # Weekly, to go easy on Actions minutes. Run it by hand for a sweep sooner.
+    - cron: "17 3 * * 1"
+  # First sweep when this file lands on the default branch, and again whenever it changes.
+  push:
+    branches: [main]
+    paths: [.github/workflows/delete-merged-branches.yml]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only list what would be deleted
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: delete-merged-branches
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete merged branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          # Long-lived branches, never deleted even when merged. The default branch is always kept too.
+          KEEP: main staging
+        run: |
+          set -euo pipefail
+          owner=${REPO%%/*}
+          failed=0
+          DEFAULT=$(gh api "repos/$REPO" --jq .default_branch)
+          export DEFAULT
+          gh api --paginate "repos/$REPO/branches?per_page=100" \
+            --jq '.[] | select(.protected | not) | [.name, .commit.sha] | @tsv' > branches.tsv
+          while IFS=$'\t' read -r branch sha; do
+            if tr ' ' '\n' <<<"$KEEP $DEFAULT" | grep -qxF -- "$branch"; then continue; fi
+            merged=$(gh api -X GET "repos/$REPO/pulls" -f head="$owner:$branch" -f state=all -f per_page=100 \
+              | SHA="$sha" jq -r 'if any(.[]; .state == "open") then empty else
+                  first(.[] | select(.merged_at != null and .base.ref == env.DEFAULT and .head.sha == env.SHA) | .number) end')
+            [ -n "$merged" ] || continue
+            based=$(gh api -X GET "repos/$REPO/pulls" -f base="$branch" -f state=open --jq length)
+            if [ "$based" != 0 ]; then echo "kept $branch: an open PR targets it"; continue; fi
+            # Read the tip again, so a commit pushed during the sweep is not lost.
+            now=$(gh api "repos/$REPO/git/ref/heads/$branch" --jq .object.sha || true)
+            if [ "$now" != "$sha" ]; then echo "kept $branch: it changed during the sweep"; continue; fi
+            if [ "$DRY_RUN" = true ]; then
+              echo "would delete $branch (PR #$merged, $sha)"
+            elif gh api -X DELETE "repos/$REPO/git/refs/heads/$branch"; then
+              echo "deleted $branch (PR #$merged, $sha)"
+            else
+              echo "::warning::could not delete $branch"; failed=1
+            fi
+          done < branches.tsv | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
