@@ -165,7 +165,7 @@ mod tests {
         let snap = StatusSnapshot::from_json(json).unwrap();
         assert!(snap.peers[0].protocol.is_none());
         assert!(snap.refused.is_empty());
-        assert!(snap.untrusted.is_empty());
+        assert_eq!(snap.untrusted, []);
     }
 
     #[test]
