@@ -6,14 +6,15 @@ use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cross_control_clipboard::{ClipboardProvider, MockClipboard};
 use cross_control_daemon::config::{
     Config, DaemonConfig, IdentityConfig, ScreenAdjacency, ScreenConfig, SecurityConfig,
 };
-use cross_control_daemon::{Daemon, DaemonEvent, DaemonStatus};
+use cross_control_daemon::trust::add_known_peer;
+use cross_control_daemon::{Daemon, DaemonEvent, DaemonStatus, StatusSnapshot, UntrustedReason};
 use cross_control_input::mock::{MockCapture, MockEmulation, MockEmulationHandle};
 use cross_control_types::{
     ButtonState, CapturedEvent, ClipboardContent, ClipboardFormat, DeviceCapability, DeviceId,
@@ -38,6 +39,7 @@ struct TestPair {
     emulation_b: MockEmulationHandle,
     clipboard_b: MockClipboard,
     status_b: watch::Receiver<DaemonStatus>,
+    snapshot_b: Arc<Mutex<StatusSnapshot>>,
     shutdown_b: mpsc::Sender<DaemonEvent>,
 
     /// B's `known_peers` file.
@@ -304,6 +306,7 @@ async fn setup_pair_opts(opts: PairOpts) -> TestPair {
     daemon_b.set_local_devices(test_devices());
     daemon_b.set_clipboard(Box::new(clipboard_b.clone()));
     let status_b = daemon_b.status_receiver();
+    let snapshot_b = daemon_b.status_snapshot();
     let shutdown_b = daemon_b.event_sender();
 
     // Spawn daemons — B first (it's the server), then A (connects to B)
@@ -333,6 +336,7 @@ async fn setup_pair_opts(opts: PairOpts) -> TestPair {
         emulation_b,
         clipboard_b,
         status_b,
+        snapshot_b,
         shutdown_b,
         known_peers_b,
         fingerprint_a: cert_a.fingerprint.clone(),
@@ -1598,8 +1602,8 @@ async fn assert_no_session(pair: &TestPair, wait: Duration) {
 }
 
 #[tokio::test]
-async fn test_untrusted_peer_is_refused() {
-    let pair = setup_pair_opts(PairOpts {
+async fn test_untrusted_peer_is_refused_until_trusted() {
+    let mut pair = setup_pair_opts(PairOpts {
         b_trust: BTrust::Untrusted,
         ..PairOpts::default()
     })
@@ -1609,6 +1613,29 @@ async fn test_untrusted_peer_is_refused() {
         !pair.known_peers_b.exists(),
         "an untrusted peer must not be recorded"
     );
+
+    // `status` on B says who was refused, with what is needed to trust it.
+    let untrusted = pair.snapshot_b.lock().unwrap().untrusted.clone();
+    assert_eq!(untrusted.len(), 1, "one entry however often it retries");
+    assert_eq!(untrusted[0].name, "machine-a");
+    assert_eq!(untrusted[0].fingerprint, pair.fingerprint_a);
+    assert_eq!(untrusted[0].reason, UntrustedReason::Unknown);
+
+    // Trusting it is enough: the next attempt connects and clears the entry.
+    add_known_peer(&pair.known_peers_b, "machine-a", &untrusted[0].fingerprint).unwrap();
+    wait_for_status(&mut pair.status_b, Duration::from_secs(20), |s| {
+        s.session_count == 1
+    })
+    .await
+    .expect("a peer trusted while the daemon runs should connect");
+    let snapshot = Arc::clone(&pair.snapshot_b);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !snapshot.lock().unwrap().untrusted.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a trusted peer should no longer be listed as untrusted");
     pair.shutdown().await;
 }
 
@@ -1622,6 +1649,8 @@ async fn test_peer_with_wrong_certificate_for_its_name_is_refused() {
     })
     .await;
     assert_no_session(&pair, Duration::from_millis(1500)).await;
+    let untrusted = pair.snapshot_b.lock().unwrap().untrusted.clone();
+    assert_eq!(untrusted[0].reason, UntrustedReason::FingerprintChanged);
     pair.shutdown().await;
 }
 

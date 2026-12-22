@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`status` says when a machine was refused for not being trusted.** It said only "none connected", and the reason was in the log. It now lists each refused machine with the `trust add` command for it (`untrusted` in `--json`), and `doctor` warns about them. An entry clears once the machine connects.
+- **Suggested `trust add` commands are safe to paste.** They put the name the other machine announced inside double quotes, so a machine on the network calling itself `$(...)` could get a command run by whoever pasted the line from the log. Names holding characters a shell expands are now in single quotes.
 - **`daemon.log_level` now takes effect.** It was parsed but never used, so only `RUST_LOG` changed the log level. `cross-control start` now uses it when `RUST_LOG` is unset (`RUST_LOG` still wins), and config validation rejects anything but error, warn, info, debug, trace or off.
 - **An empty `identity.name` is rejected.** A blank name (`name = ""`) made the machine unaddressable for `pair` and trust entries, and `config check` said OK. Config validation now refuses it and names the field.
 - **A bad `release_hotkey` is rejected instead of failing silently.** An empty `[input] release_hotkey` made every captured event count as the hotkey and dropped control at once, and a misspelt key name (`"Ctrl"`, `"F-12"`) could never match, leaving no way to take control back from the keyboard while `config check` said OK. Config validation now refuses both and names the bad entry, and an empty hotkey is never reported as pressed.

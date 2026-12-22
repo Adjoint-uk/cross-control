@@ -6,7 +6,10 @@ use std::time::Duration;
 
 use cross_control_daemon::config::InputBackend;
 use cross_control_daemon::control::{self, Endpoint, Request};
-use cross_control_daemon::status::{status_file_path, StatusSnapshot};
+use cross_control_daemon::status::{
+    status_file_path, StatusSnapshot, UntrustedPeer, UntrustedReason,
+};
+use cross_control_daemon::trust::shell_quote;
 use cross_control_daemon::{daemon::Daemon, setup};
 use cross_control_types::PROTOCOL_VERSION;
 use serde_json::json;
@@ -253,6 +256,7 @@ pub fn status(ctx: &Ctx) -> u8 {
             "controlled_by": snapshot.as_ref().and_then(|s| s.controlled_by.clone()),
             "peers": snapshot.as_ref().map(|s| s.peers.clone()).unwrap_or_default(),
             "refused": snapshot.as_ref().map(|s| s.refused.clone()).unwrap_or_default(),
+            "untrusted": snapshot.as_ref().map(|s| s.untrusted.clone()).unwrap_or_default(),
             "protocol": PROTOCOL_VERSION.to_string(),
         }));
         return code;
@@ -304,8 +308,42 @@ pub fn status(ctx: &Ctx) -> u8 {
                 println!("Install the same cross-control release on every machine.");
             }
         }
+        if let Some(untrusted) = snapshot.as_ref().map(|s| &s.untrusted) {
+            print_untrusted(untrusted);
+        }
     }
     code
+}
+
+/// Print the machines refused for lack of trust, and how to trust them.
+fn print_untrusted(untrusted: &[UntrustedPeer]) {
+    if untrusted.is_empty() {
+        return;
+    }
+    println!();
+    println!(
+        "Not trusted: {} machine(s) tried to connect and were refused",
+        untrusted.len()
+    );
+    for peer in untrusted {
+        let why = match peer.reason {
+            UntrustedReason::Unknown => "",
+            UntrustedReason::FingerprintChanged => {
+                "  (that name is trusted with another certificate)"
+            }
+            UntrustedReason::NameMismatch => "  (its certificate is trusted under another name)",
+        };
+        println!("  {:<20} {}{why}", peer.name, peer.address);
+        println!(
+            "    cross-control trust add {} {}",
+            shell_quote(&peer.name),
+            peer.fingerprint
+        );
+    }
+    println!(
+        "If a machine is yours, check its fingerprint with `cross-control identity` there, then \
+         run its command."
+    );
 }
 
 /// Print one aligned row of the peer table.
