@@ -4,6 +4,7 @@
 //! usual problems.
 
 use std::net::UdpSocket;
+use std::path::Path;
 
 use cross_control_daemon::config::{Config, InputBackend};
 use cross_control_daemon::setup;
@@ -142,7 +143,10 @@ fn config_check(ctx: &Ctx, config: &Config) -> Check {
         return Check::warn(
             "config",
             format!("no config file at {} (using defaults)", path.display()),
-            "create it with your [identity] name and [[screens]] layout; see examples/config.toml",
+            format!(
+                "create it with your [identity] name and [[screens]] layout; see {}",
+                example_config(&path)
+            ),
         );
     }
     if config.screens.is_empty() {
@@ -164,6 +168,17 @@ fn config_check(ctx: &Ctx, config: &Config) -> Check {
             config.screens.len()
         ),
     )
+}
+
+/// Where to find an example configuration: the copy the install scripts put
+/// next to `config`, or the one on GitHub.
+fn example_config(config: &Path) -> String {
+    let example = config.with_file_name("config.example.toml");
+    if example.exists() {
+        example.display().to_string()
+    } else {
+        "https://github.com/Adjoint-uk/cross-control/blob/main/examples/config.toml".to_string()
+    }
 }
 
 fn identity_check(config: &Config) -> Check {
@@ -616,6 +631,18 @@ mod tests {
         let check = protocol_check(Some(&refused));
         assert_eq!(check.status, Status::Fail);
         assert!(check.detail.contains("old speaks 0.2"), "{}", check.detail);
+    }
+
+    #[test]
+    fn example_config_is_the_installed_copy_or_the_one_on_github() {
+        let dir = std::env::temp_dir().join(format!("cc-doctor-example-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.toml");
+        assert!(example_config(&config).starts_with("https://github.com/"));
+        let example = dir.join("config.example.toml");
+        std::fs::write(&example, "").unwrap();
+        assert_eq!(example_config(&config), example.display().to_string());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
