@@ -13,9 +13,9 @@ use cross_control_input::{InputCapture, InputEmulation};
 use cross_control_protocol::tls::normalize_fingerprint;
 use cross_control_protocol::{PeerConnection, QuicTransport, VERSION_MISMATCH_REASON};
 use cross_control_types::{
-    ButtonState, CapturedEvent, ClipboardFormat, ClipboardMessage, ControlMessage, DeviceInfo,
-    DisplayLayout, InputEvent, InputMessage, KeyCode, MachineId, MouseButton, ScreenEdge,
-    ScreenGeometry, VirtualDeviceId, PROTOCOL_VERSION,
+    ButtonState, CapturedEvent, ClipboardContent, ClipboardFormat, ClipboardMessage,
+    ControlMessage, DeviceInfo, DisplayLayout, InputEvent, InputMessage, KeyCode, MachineId,
+    MouseButton, ScreenEdge, ScreenGeometry, VirtualDeviceId, PROTOCOL_VERSION,
 };
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
@@ -286,6 +286,9 @@ pub struct Daemon {
     /// skip it. When `Some`, the daemon syncs the text clipboard on each
     /// control hand-off.
     clipboard: Option<Box<dyn ClipboardProvider>>,
+    /// Plain text a peer sent, kept until its HTML version arrives so both
+    /// can be put on the clipboard together.
+    synced_text: Option<(MachineId, ClipboardContent)>,
     /// Latest status snapshot, shared with the file-writer task that the CLI
     /// reads. Updated on peer, focus, and latency changes.
     status_snapshot: Arc<Mutex<StatusSnapshot>>,
@@ -411,6 +414,7 @@ impl Daemon {
             local_fingerprint: None,
             dialed_addrs: Arc::new(Mutex::new(HashSet::new())),
             clipboard: None,
+            synced_text: None,
             status_snapshot: Arc::new(Mutex::new(StatusSnapshot::default())),
             refused: HashMap::new(),
             untrusted: Vec::new(),
@@ -1507,16 +1511,13 @@ impl Daemon {
         match msg {
             ClipboardMessage::Offer { formats, size_hint } => {
                 debug!(peer = %peer_id, ?formats, size_hint, "received clipboard offer");
-                // Request the richest format the peer offers that we know how
-                // to apply: an image beats HTML, HTML beats plain text.
-                let Some(format) = richest_format(&formats) else {
-                    debug!(peer = %peer_id, "offer had no format we support");
-                    return;
-                };
-                let request = ControlMessage::Clipboard(ClipboardMessage::Request { format });
-                if let Some(session) = self.sessions.get_mut(&peer_id) {
-                    if let Err(e) = session.control_tx.send(&request) {
-                        debug!(peer = %peer_id, error = %e, "failed to send clipboard request");
+                self.synced_text = None;
+                for &format in formats_to_request(&formats) {
+                    let request = ControlMessage::Clipboard(ClipboardMessage::Request { format });
+                    if let Some(session) = self.sessions.get_mut(&peer_id) {
+                        if let Err(e) = session.control_tx.send(&request) {
+                            debug!(peer = %peer_id, error = %e, "failed to send clipboard request");
+                        }
                     }
                 }
             }
@@ -1567,7 +1568,20 @@ impl Daemon {
                     return;
                 };
                 debug!(peer = %peer_id, size = content.size(), format = ?content.format, "received clipboard data");
-                if let Err(e) = clipboard.set(content).await {
+                let text = self.synced_text.take().filter(|(id, _)| *id == peer_id);
+                let result = match (content.format, text) {
+                    // The text is on the clipboard already; HTML alone would
+                    // replace it and leave nothing for a terminal to paste.
+                    (ClipboardFormat::Html, Some((_, text))) => {
+                        clipboard.set_html(content, text).await
+                    }
+                    (ClipboardFormat::PlainText, _) => {
+                        self.synced_text = Some((peer_id, content.clone()));
+                        clipboard.set(content).await
+                    }
+                    _ => clipboard.set(content).await,
+                };
+                if let Err(e) = result {
                     warn!(peer = %peer_id, error = %e, "failed to set local clipboard");
                 }
             }
@@ -1808,17 +1822,27 @@ impl Daemon {
     }
 }
 
-/// Pick the richest clipboard format from an offer that we can apply locally:
-/// image first, then HTML, then plain text. Returns `None` if the offer
-/// contains no format we recognise.
-fn richest_format(formats: &[ClipboardFormat]) -> Option<ClipboardFormat> {
-    [
-        ClipboardFormat::Png,
-        ClipboardFormat::Html,
-        ClipboardFormat::PlainText,
-    ]
-    .into_iter()
-    .find(|f| formats.contains(f))
+/// Which of the offered clipboard formats to ask for, in order.
+///
+/// Text first when there is any, with its HTML version if offered. The text is
+/// then usable even if the HTML is too large to send. An image offered along
+/// with text is a picture of that text (spreadsheets add one of the cells), so
+/// it is left out; without text, an image is what was copied, and beats the
+/// HTML that browsers put beside it.
+fn formats_to_request(offered: &[ClipboardFormat]) -> &'static [ClipboardFormat] {
+    use ClipboardFormat::{Html, PlainText, Png};
+    let has = |f| offered.contains(&f);
+    if has(PlainText) && has(Html) {
+        &[PlainText, Html]
+    } else if has(PlainText) {
+        &[PlainText]
+    } else if has(Png) {
+        &[Png]
+    } else if has(Html) {
+        &[Html]
+    } else {
+        &[]
+    }
 }
 
 /// Given an existing connection to a peer and a new one, whether to keep the

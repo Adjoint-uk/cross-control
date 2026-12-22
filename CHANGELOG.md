@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Rich text copied on one machine can be pasted as plain text on the other.** Text copied from a browser or word processor arrived as HTML only, so pasting it into a terminal or editor gave nothing. The plain text now arrives with it. Cells copied from a spreadsheet arrive as text rather than as a picture of the cells. Only the receiving machine needs the update; the protocol is unchanged.
 - **`status` says when a machine was refused for not being trusted.** It said only "none connected", and the reason was in the log. It now lists each refused machine with the `trust add` command for it (`untrusted` in `--json`), and `doctor` warns about them. An entry clears once the machine connects.
 - **Suggested `trust add` commands are safe to paste.** They put the name the other machine announced inside double quotes, so a machine on the network calling itself `$(...)` could get a command run by whoever pasted the line from the log. Names holding characters a shell expands are now in single quotes.
 - **`daemon.log_level` now takes effect.** It was parsed but never used, so only `RUST_LOG` changed the log level. `cross-control start` now uses it when `RUST_LOG` is unset (`RUST_LOG` still wins), and config validation rejects anything but error, warn, info, debug, trace or off.

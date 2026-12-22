@@ -47,6 +47,14 @@ pub trait ClipboardProvider: Send + Sync + 'static {
     /// Set the clipboard content.
     async fn set(&mut self, content: ClipboardContent) -> Result<(), ClipboardError>;
 
+    /// Set HTML together with its plain-text version, so that applications
+    /// that take only text (terminals, editors) can paste it too.
+    async fn set_html(
+        &mut self,
+        html: ClipboardContent,
+        text: ClipboardContent,
+    ) -> Result<(), ClipboardError>;
+
     /// List the formats currently available on the clipboard.
     async fn available_formats(&self) -> Result<Vec<ClipboardFormat>, ClipboardError>;
 
