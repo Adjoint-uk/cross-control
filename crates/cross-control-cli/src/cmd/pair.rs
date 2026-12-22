@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 
 use cross_control_daemon::session::PeerSession;
 use cross_control_daemon::setup;
-use cross_control_daemon::trust::add_known_peer;
+use cross_control_daemon::trust::{add_known_peer, shell_quote};
 use serde_json::json;
 
 use crate::exit;
@@ -84,7 +84,8 @@ pub async fn run(ctx: &Ctx, address: &str, name: Option<String>, yes: bool) -> a
     };
     let _ = session.disconnect();
 
-    let trust_us = format!("cross-control trust add \"{our_name}\" {our_fingerprint}");
+    let our_name = shell_quote(&our_name);
+    let trust_us = format!("cross-control trust add {our_name} {our_fingerprint}");
     let peer_name = match (name, announced) {
         (Some(given), Some(announced)) if given != announced => {
             anyhow::bail!("the machine at {addr} calls itself \"{announced}\", not \"{given}\"")

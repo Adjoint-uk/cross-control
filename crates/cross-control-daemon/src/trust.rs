@@ -33,13 +33,15 @@ pub enum TrustError {
     #[error(
         "peer \"{name}\" presented fingerprint {presented}, but that name is trusted with a \
          different certificate. If the peer was reinstalled, verify the new fingerprint on it \
-         and run `cross-control trust add \"{name}\" {presented}`"
+         and run `cross-control trust add {} {presented}`",
+        shell_quote(.name)
     )]
     FingerprintChanged { name: String, presented: String },
 
     #[error(
         "peer \"{name}\" presented a certificate that is trusted under the name \"{trusted_as}\". \
-         If it was renamed, run `cross-control trust add \"{name}\" {fingerprint}`"
+         If it was renamed, run `cross-control trust add {} {fingerprint}`",
+        shell_quote(.name)
     )]
     NameMismatch {
         name: String,
@@ -49,8 +51,9 @@ pub enum TrustError {
 
     #[error(
         "peer \"{name}\" ({fingerprint}) is not trusted. Verify the fingerprint on that machine \
-         (`cross-control status`), then run `cross-control trust add \"{name}\" {fingerprint}`, \
-         or enable `security.trust_on_first_use`"
+         (`cross-control status`), then run `cross-control trust add {} {fingerprint}`, \
+         or enable `security.trust_on_first_use`",
+        shell_quote(.name)
     )]
     Untrusted { name: String, fingerprint: String },
 
@@ -71,6 +74,19 @@ pub enum TrustError {
         #[source]
         source: std::io::Error,
     },
+}
+
+/// Quote `name` for a command we suggest running. A peer chooses its own
+/// name, so one holding characters a shell expands inside double quotes is
+/// put in single quotes instead: pasting the command must not run anything
+/// the peer wrote.
+#[must_use]
+pub fn shell_quote(name: &str) -> String {
+    if name.contains(['"', '$', '`', '\\', '!']) {
+        format!("'{}'", name.replace('\'', r"'\''"))
+    } else {
+        format!("\"{name}\"")
+    }
 }
 
 /// How a peer came to be trusted.
@@ -473,6 +489,33 @@ mod tests {
             );
         }
         assert!(!dir.path().join("known_peers").exists());
+    }
+
+    #[test]
+    fn suggested_commands_quote_the_peer_name() {
+        assert_eq!(shell_quote("Ann's laptop"), "\"Ann's laptop\"");
+        assert_eq!(shell_quote("$(id)"), "'$(id)'");
+        assert_eq!(shell_quote("a'\"`id`"), r#"'a'\''"`id`'"#);
+
+        let (name, fingerprint) = ("$(id)".to_string(), FP_A.to_string());
+        for error in [
+            TrustError::Untrusted {
+                name: name.clone(),
+                fingerprint: fingerprint.clone(),
+            },
+            TrustError::FingerprintChanged {
+                name: name.clone(),
+                presented: fingerprint.clone(),
+            },
+            TrustError::NameMismatch {
+                name,
+                trusted_as: "bob".to_string(),
+                fingerprint,
+            },
+        ] {
+            let text = error.to_string();
+            assert!(text.contains("trust add '$(id)' "), "{text}");
+        }
     }
 
     #[test]

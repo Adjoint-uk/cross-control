@@ -359,6 +359,13 @@ machines: each must list the other under the name in its `identity.name`. Run
 the other. If a machine was reinstalled, its fingerprint changed:
 `cross-control trust remove <name>` and pair again.
 
+`cross-control status` on the refusing machine lists who was refused under
+`Not trusted:`, with the `trust add` command for each. The name shown is only
+what that machine calls itself, so compare the fingerprint with
+`cross-control identity` on the machine before running it. A daemon that is
+already running picks up new trust on the next connection attempt; attempts
+are up to a minute apart, and restarting either daemon tries at once.
+
 ### Peers refused: protocol version mismatch
 
 Two machines on different cross-control releases can be refused on purpose:

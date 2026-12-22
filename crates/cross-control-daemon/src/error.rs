@@ -1,6 +1,11 @@
 //! Daemon errors.
 
+use std::net::SocketAddr;
+
 use thiserror::Error;
+
+use crate::status::{UntrustedPeer, UntrustedReason};
+use crate::trust::TrustError;
 
 #[derive(Debug, Error)]
 pub enum DaemonError {
@@ -26,7 +31,7 @@ pub enum DaemonError {
     Discovery(#[from] cross_control_discovery::DiscoveryError),
 
     #[error("peer not authorized: {0}")]
-    Untrusted(#[from] crate::trust::TrustError),
+    Untrusted(#[from] TrustError),
 
     #[error(transparent)]
     Other(#[from] anyhow::Error),
@@ -43,5 +48,31 @@ impl DaemonError {
             }) => Some(remote),
             _ => None,
         }
+    }
+
+    /// The machine at `address`, if this error refused it for not being
+    /// trusted.
+    pub fn untrusted_peer(&self, address: SocketAddr) -> Option<UntrustedPeer> {
+        let Self::Untrusted(error) = self else {
+            return None;
+        };
+        let (name, fingerprint, reason) = match error {
+            TrustError::Untrusted { name, fingerprint } => {
+                (name, fingerprint, UntrustedReason::Unknown)
+            }
+            TrustError::FingerprintChanged { name, presented } => {
+                (name, presented, UntrustedReason::FingerprintChanged)
+            }
+            TrustError::NameMismatch {
+                name, fingerprint, ..
+            } => (name, fingerprint, UntrustedReason::NameMismatch),
+            _ => return None,
+        };
+        Some(UntrustedPeer {
+            name: name.clone(),
+            address: address.to_string(),
+            fingerprint: fingerprint.clone(),
+            reason,
+        })
     }
 }

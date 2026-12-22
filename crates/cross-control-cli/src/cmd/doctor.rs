@@ -7,7 +7,7 @@ use std::net::UdpSocket;
 
 use cross_control_daemon::config::{Config, InputBackend};
 use cross_control_daemon::setup;
-use cross_control_daemon::status::{status_file_path, RefusedPeer, StatusSnapshot};
+use cross_control_daemon::status::{status_file_path, RefusedPeer, StatusSnapshot, UntrustedPeer};
 use cross_control_types::PROTOCOL_VERSION;
 use serde::Serialize;
 use serde_json::json;
@@ -86,7 +86,15 @@ pub fn run(ctx: &Ctx) -> u8 {
     }
     checks.push(clipboard_check());
     checks.push(session_check());
-    checks.push(protocol_check(refused_peers().as_deref()));
+    let snapshot = running_snapshot();
+    checks.push(protocol_check(
+        snapshot.as_ref().map(|s| s.refused.as_slice()),
+    ));
+    checks.extend(
+        snapshot
+            .as_ref()
+            .and_then(|s| untrusted_check(&s.untrusted)),
+    );
 
     let portal = input_capture_portal();
     if let Some(availability) = portal {
@@ -540,12 +548,30 @@ fn session_check() -> Check {
     }
 }
 
-/// Peers the running daemon refused for their protocol version, if it is
-/// running and has written a status snapshot.
-fn refused_peers() -> Option<Vec<RefusedPeer>> {
+/// The running daemon's status snapshot, if it is running and has written
+/// one.
+fn running_snapshot() -> Option<StatusSnapshot> {
     super::daemon::running_pid()?;
     let json = std::fs::read_to_string(status_file_path()).ok()?;
-    Some(StatusSnapshot::from_json(&json).ok()?.refused)
+    StatusSnapshot::from_json(&json).ok()
+}
+
+/// Warn about machines the running daemon refused for lack of trust. Only a
+/// warning: refusing a stranger is what it should do.
+fn untrusted_check(untrusted: &[UntrustedPeer]) -> Option<Check> {
+    if untrusted.is_empty() {
+        return None;
+    }
+    let list = untrusted
+        .iter()
+        .map(|u| format!("\"{}\" at {}", u.name, u.address))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(Check::warn(
+        "trust",
+        format!("the daemon refused machines it does not trust: {list}"),
+        "if one is yours, `cross-control status` prints the command that trusts it",
+    ))
 }
 
 fn protocol_check(refused: Option<&[RefusedPeer]>) -> Check {
@@ -590,6 +616,20 @@ mod tests {
         let check = protocol_check(Some(&refused));
         assert_eq!(check.status, Status::Fail);
         assert!(check.detail.contains("old speaks 0.2"), "{}", check.detail);
+    }
+
+    #[test]
+    fn refused_strangers_are_a_warning() {
+        assert!(untrusted_check(&[]).is_none());
+        let stranger = UntrustedPeer {
+            name: "laptop".to_string(),
+            address: "10.1.1.1:24800".to_string(),
+            fingerprint: "SHA256:aa".to_string(),
+            reason: cross_control_daemon::status::UntrustedReason::Unknown,
+        };
+        let check = untrusted_check(&[stranger]).unwrap();
+        assert_eq!(check.status, Status::Warn);
+        assert!(check.detail.contains("\"laptop\" at 10.1.1.1:24800"));
     }
 
     #[test]

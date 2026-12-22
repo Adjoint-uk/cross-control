@@ -31,6 +31,10 @@ pub struct StatusSnapshot {
     /// succeeds.
     #[serde(default)]
     pub refused: Vec<RefusedPeer>,
+    /// Machines this one refused because it does not trust them, latest
+    /// last. Each is cleared once a session with it succeeds.
+    #[serde(default)]
+    pub untrusted: Vec<UntrustedPeer>,
 }
 
 /// Per-peer status line.
@@ -63,6 +67,31 @@ pub struct RefusedPeer {
     pub protocol: String,
     /// Protocol version this machine speaks.
     pub local_protocol: String,
+}
+
+/// A machine refused because its name and certificate are not trusted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UntrustedPeer {
+    /// The name it announced. Unverified: anyone can claim any name.
+    pub name: String,
+    /// Remote socket address of the latest refused attempt.
+    pub address: String,
+    /// Fingerprint of the certificate it presented.
+    pub fingerprint: String,
+    /// Why it was refused.
+    pub reason: UntrustedReason,
+}
+
+/// Why a machine is not trusted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UntrustedReason {
+    /// Neither the name nor the certificate is known.
+    Unknown,
+    /// The name is trusted, but with another certificate.
+    FingerprintChanged,
+    /// The certificate is trusted, but under another name.
+    NameMismatch,
 }
 
 impl StatusSnapshot {
@@ -107,6 +136,12 @@ mod tests {
                 protocol: "0.2".to_string(),
                 local_protocol: "0.3".to_string(),
             }],
+            untrusted: vec![UntrustedPeer {
+                name: "stranger".to_string(),
+                address: "192.168.1.51:24800".to_string(),
+                fingerprint: "SHA256:aa".to_string(),
+                reason: UntrustedReason::FingerprintChanged,
+            }],
         };
         let json = snap.to_json().unwrap();
         let back = StatusSnapshot::from_json(&json).unwrap();
@@ -116,17 +151,21 @@ mod tests {
         assert_eq!(back.peers[0].latency_ms, Some(3));
         assert_eq!(back.peers[0].protocol.as_deref(), Some("0.3"));
         assert_eq!(back.refused[0].protocol, "0.2");
+        assert_eq!(back.untrusted, snap.untrusted);
+        assert!(json.contains("\"fingerprint_changed\""), "{json}");
     }
 
     #[test]
     fn snapshot_from_an_older_daemon_still_parses() {
-        // Written by 0.4.0: no `protocol` per peer and no `refused` list.
+        // Written by 0.4.0: no `protocol` per peer, no `refused` or
+        // `untrusted` list.
         let json = r#"{"name":"a","controlling":null,"controlled_by":null,
             "peers":[{"name":"b","machine_id":"x","address":"1.2.3.4:1",
             "state":"Idle","latency_ms":null}]}"#;
         let snap = StatusSnapshot::from_json(json).unwrap();
         assert!(snap.peers[0].protocol.is_none());
         assert!(snap.refused.is_empty());
+        assert_eq!(snap.untrusted, []);
     }
 
     #[test]

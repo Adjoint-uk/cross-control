@@ -24,7 +24,7 @@ use crate::config::Config;
 use crate::edge::{default_edge_source, EdgeSource};
 use crate::error::DaemonError;
 use crate::session::PeerSession;
-use crate::status::{status_file_path, PeerStatus, RefusedPeer, StatusSnapshot};
+use crate::status::{status_file_path, PeerStatus, RefusedPeer, StatusSnapshot, UntrustedPeer};
 use crate::trust::{TrustError, TrustStore};
 
 /// How often the daemon pings each peer for latency and writes the status
@@ -59,6 +59,9 @@ const MAX_DEVICES_PER_PEER: usize = 16;
 /// on each failure up to [`REDIAL_MAX`].
 const REDIAL_MIN: Duration = Duration::from_secs(1);
 const REDIAL_MAX: Duration = Duration::from_secs(60);
+
+/// Most untrusted machines remembered for `status`.
+const MAX_UNTRUSTED: usize = 16;
 
 /// After a refused or timed-out hand-off, how long before we try again, so a
 /// busy peer is not sent an `Enter` on every mouse movement at the edge.
@@ -189,6 +192,9 @@ pub enum DaemonEvent {
         /// The protocol version the peer speaks.
         version: String,
     },
+    /// A handshake was refused because we do not trust the peer (from a
+    /// background task), for `status` to show it and how to trust it.
+    PeerUntrusted(UntrustedPeer),
     /// Shutdown signal.
     Shutdown,
 }
@@ -286,6 +292,9 @@ pub struct Daemon {
     /// Peers refused at the handshake for an incompatible protocol version,
     /// by IP address, until a session from that address succeeds.
     refused: HashMap<std::net::IpAddr, RefusedPeer>,
+    /// Machines refused for not being trusted, latest last, one entry per
+    /// certificate, at most [`MAX_UNTRUSTED`].
+    untrusted: Vec<UntrustedPeer>,
     /// Monotonic sequence for liveness pings.
     next_ping_seq: u64,
     /// Handle to the background task that persists the status snapshot, so it
@@ -404,6 +413,7 @@ impl Daemon {
             clipboard: None,
             status_snapshot: Arc::new(Mutex::new(StatusSnapshot::default())),
             refused: HashMap::new(),
+            untrusted: Vec::new(),
             next_ping_seq: 0,
             status_writer: None,
             trust,
@@ -739,6 +749,7 @@ impl Daemon {
                 refused.sort_by(|a, b| a.address.cmp(&b.address));
                 refused
             },
+            untrusted: self.untrusted.clone(),
         };
         if let Ok(mut snap) = self.status_snapshot.lock() {
             *snap = snapshot;
@@ -784,6 +795,8 @@ impl Daemon {
             DaemonEvent::SessionReady { session } => {
                 self.refused
                     .remove(&session.connection.remote_address().ip());
+                self.untrusted
+                    .retain(|u| session.fingerprint.as_ref() != Some(&u.fingerprint));
                 self.handle_session_ready(*session).await;
             }
             DaemonEvent::PeerRefused {
@@ -804,6 +817,16 @@ impl Daemon {
                         local_protocol: PROTOCOL_VERSION.to_string(),
                     },
                 );
+            }
+            DaemonEvent::PeerUntrusted(peer) => {
+                // One entry per certificate, the latest attempt last. Anyone
+                // on the network can add entries, so forget the oldest rather
+                // than grow without limit.
+                self.untrusted.retain(|u| u.fingerprint != peer.fingerprint);
+                if self.untrusted.len() >= MAX_UNTRUSTED {
+                    self.untrusted.remove(0);
+                }
+                self.untrusted.push(peer);
             }
             DaemonEvent::Shutdown => {
                 info!("shutting down");
@@ -2063,7 +2086,8 @@ fn handshake_timed_out() -> DaemonError {
 }
 
 /// Tell the daemon about a handshake refused for an incompatible protocol
-/// version, so `status` can show it. Other failures are only logged.
+/// version or for lack of trust, so `status` can show it. Other failures are
+/// only logged.
 async fn report_refusal(
     ctx: &HandshakeCtx,
     address: SocketAddr,
@@ -2079,6 +2103,8 @@ async fn report_refusal(
                 version: version.to_string(),
             })
             .await;
+    } else if let Some(peer) = error.untrusted_peer(address) {
+        let _ = ctx.event_tx.send(DaemonEvent::PeerUntrusted(peer)).await;
     }
 }
 
