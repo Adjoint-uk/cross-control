@@ -119,6 +119,22 @@ impl ClipboardProvider for ArboardClipboard {
         .map_err(|e| ClipboardError::Other(e.into()))?
     }
 
+    async fn set_html(
+        &mut self,
+        html: ClipboardContent,
+        text: ClipboardContent,
+    ) -> Result<(), ClipboardError> {
+        let inner = Arc::clone(&self.inner);
+        spawn_blocking(move || {
+            let html = html.as_html().ok_or(ClipboardError::FormatUnavailable)?;
+            let text = text.as_text().ok_or(ClipboardError::FormatUnavailable)?;
+            let mut guard = inner.lock().map_err(|_| ClipboardError::AccessDenied)?;
+            guard.set_html(html, Some(text)).map_err(map_arboard_error)
+        })
+        .await
+        .map_err(|e| ClipboardError::Other(e.into()))?
+    }
+
     async fn available_formats(&self) -> Result<Vec<ClipboardFormat>, ClipboardError> {
         // arboard has no list-formats API, so probe each format we support.
         // A probe that comes back `ContentNotAvailable` just means that
@@ -286,5 +302,23 @@ mod tests {
             .expect("set");
         let content = cb.get().await.expect("get");
         assert_eq!(content.as_text(), Some("hello cross-control"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a display server"]
+    async fn html_set_with_text_can_be_pasted_as_either() {
+        let mut cb = ArboardClipboard::new().expect("display available");
+        cb.set_html(
+            ClipboardContent::html("<b>bold</b>"),
+            ClipboardContent::text("bold"),
+        )
+        .await
+        .expect("set");
+        assert_eq!(
+            cb.available_formats().await.expect("formats"),
+            vec![ClipboardFormat::PlainText, ClipboardFormat::Html]
+        );
+        let text = cb.get_format(ClipboardFormat::PlainText).await;
+        assert_eq!(text.expect("text").as_text(), Some("bold"));
     }
 }

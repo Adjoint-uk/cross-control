@@ -1308,6 +1308,61 @@ async fn test_clipboard_image_syncs_on_control_handoff() {
     pair.shutdown().await;
 }
 
+/// Copying rich text offers HTML and plain text, and a spreadsheet adds a
+/// picture of the cells. The other machine must be able to paste the text.
+#[tokio::test]
+async fn test_clipboard_rich_text_keeps_its_plain_text() {
+    let mut pair = setup_pair().await;
+    pair.clipboard_a.copy_formats(vec![
+        ClipboardContent::text("cell"),
+        ClipboardContent::html("<td>cell</td>"),
+        ClipboardContent::png(vec![1, 2, 3]),
+    ]);
+
+    drive_to_controlling(&mut pair).await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let mut formats = Vec::new();
+    while tokio::time::Instant::now() < deadline && formats.len() < 2 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        formats = pair.clipboard_b.available_formats().await.unwrap();
+    }
+    assert_eq!(
+        formats,
+        vec![ClipboardFormat::Html, ClipboardFormat::PlainText]
+    );
+    let text = pair
+        .clipboard_b
+        .get_format(ClipboardFormat::PlainText)
+        .await
+        .unwrap();
+    assert_eq!(text.as_text(), Some("cell"));
+
+    pair.shutdown().await;
+}
+
+/// Browsers put HTML beside a copied image, without plain text.
+#[tokio::test]
+async fn test_clipboard_image_beats_html_without_text() {
+    let mut pair = setup_pair().await;
+    pair.clipboard_a.copy_formats(vec![
+        ClipboardContent::html("<img src=x>"),
+        ClipboardContent::png(vec![1, 2, 3]),
+    ]);
+
+    drive_to_controlling(&mut pair).await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let mut formats = Vec::new();
+    while tokio::time::Instant::now() < deadline && formats.is_empty() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        formats = pair.clipboard_b.available_formats().await.unwrap();
+    }
+    assert_eq!(formats, vec![ClipboardFormat::Png]);
+
+    pair.shutdown().await;
+}
+
 // ---------------------------------------------------------------------------
 // Hand-off hardening: grab, stuck keys, held-key gating, tie-break, exit edges
 // ---------------------------------------------------------------------------

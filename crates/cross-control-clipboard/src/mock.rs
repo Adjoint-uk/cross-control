@@ -15,7 +15,8 @@ use crate::{ClipboardError, ClipboardProvider};
 /// Shared in-memory clipboard. Cheap to clone; all clones see the same state.
 #[derive(Debug, Clone, Default)]
 pub struct MockClipboard {
-    state: Arc<Mutex<Option<ClipboardContent>>>,
+    /// One entry per format, like a real clipboard.
+    state: Arc<Mutex<Vec<ClipboardContent>>>,
     /// Channels to notify on `set` so `watch` callers see changes.
     watchers: Arc<Mutex<Vec<mpsc::Sender<ClipboardContent>>>>,
 }
@@ -31,8 +32,16 @@ impl MockClipboard {
     #[must_use]
     pub fn with_content(content: ClipboardContent) -> Self {
         Self {
-            state: Arc::new(Mutex::new(Some(content))),
+            state: Arc::new(Mutex::new(vec![content])),
             watchers: Arc::default(),
+        }
+    }
+
+    /// Replace the content with the same thing in several formats, as an
+    /// application does when it copies.
+    pub fn copy_formats(&self, contents: Vec<ClipboardContent>) {
+        if let Ok(mut guard) = self.state.lock() {
+            *guard = contents;
         }
     }
 }
@@ -44,7 +53,12 @@ impl ClipboardProvider for MockClipboard {
             .state
             .lock()
             .map_err(|_| ClipboardError::AccessDenied)?;
-        guard.clone().ok_or(ClipboardError::FormatUnavailable)
+        guard
+            .iter()
+            .find(|c| c.format == ClipboardFormat::PlainText)
+            .or_else(|| guard.first())
+            .cloned()
+            .ok_or(ClipboardError::FormatUnavailable)
     }
 
     async fn get_format(
@@ -55,10 +69,11 @@ impl ClipboardProvider for MockClipboard {
             .state
             .lock()
             .map_err(|_| ClipboardError::AccessDenied)?;
-        match guard.as_ref() {
-            Some(content) if content.format == format => Ok(content.clone()),
-            _ => Err(ClipboardError::FormatUnavailable),
-        }
+        guard
+            .iter()
+            .find(|c| c.format == format)
+            .cloned()
+            .ok_or(ClipboardError::FormatUnavailable)
     }
 
     async fn set(&mut self, content: ClipboardContent) -> Result<(), ClipboardError> {
@@ -67,7 +82,7 @@ impl ClipboardProvider for MockClipboard {
                 .state
                 .lock()
                 .map_err(|_| ClipboardError::AccessDenied)?;
-            *guard = Some(content.clone());
+            *guard = vec![content.clone()];
         }
         // Notify watchers. Drop dead senders.
         let mut watchers = self
@@ -78,12 +93,25 @@ impl ClipboardProvider for MockClipboard {
         Ok(())
     }
 
+    async fn set_html(
+        &mut self,
+        html: ClipboardContent,
+        text: ClipboardContent,
+    ) -> Result<(), ClipboardError> {
+        self.set(html).await?;
+        self.state
+            .lock()
+            .map_err(|_| ClipboardError::AccessDenied)?
+            .push(text);
+        Ok(())
+    }
+
     async fn available_formats(&self) -> Result<Vec<ClipboardFormat>, ClipboardError> {
         let guard = self
             .state
             .lock()
             .map_err(|_| ClipboardError::AccessDenied)?;
-        Ok(guard.as_ref().map(|c| vec![c.format]).unwrap_or_default())
+        Ok(guard.iter().map(|c| c.format).collect())
     }
 
     async fn watch(&mut self) -> Result<mpsc::Receiver<ClipboardContent>, ClipboardError> {

@@ -78,6 +78,8 @@ Clipboard formats (`ClipboardFormat` in `crates/cross-control-types/src/clipboar
 | `Html` | HTML content |
 | `Png` | PNG image data |
 
+A receiver may send several `Request`s for one `Offer`. It asks for `PlainText` and then `Html` when both are offered, and puts both on its clipboard, so the text can be pasted into applications that don't take HTML. `Png` is requested only when there is no `PlainText`: an image offered with text is a picture of it.
+
 Clipboard content is sent in a single message, so one payload must fit in one frame. The cap is `MAX_CLIPBOARD_SIZE` in `crates/cross-control-daemon/src/config.rs`: the frame limit minus 4096 bytes for the message envelope, so 1,048,576 - 4,096 = 1,044,480 bytes. The configured `clipboard.max_size` is clamped to it (`effective_max_size`). A sender does not send content larger than its limit, and a receiver discards `Data` larger than its limit.
 
 ## Liveness and timeouts
