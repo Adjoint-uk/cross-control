@@ -30,7 +30,9 @@ env:
     ^docs/.+\.md$
     ^crates/.+\.rs$
     ^examples/.+\.rs$
-    ^CHANGELOG\.md$
+    ^(CHANGELOG|CONTRIBUTING)\.md$
+    ^\.github/ISSUE_TEMPLATE/
+    ^\.github/PULL_REQUEST_TEMPLATE\.md$
   # The gate list (paths only Chris merges) is .github/CODEOWNERS: every path with an owner there waits for him.
   # It is read from the base branch, never from the PR, and it sits under .github/, so it guards itself.
   # A PR merges only if at least one check run whose name matches this regex ran and succeeded,
