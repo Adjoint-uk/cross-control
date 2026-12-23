@@ -6,6 +6,9 @@
 
 # Workflows, including the auto-merge gate itself.
 /.github/  @cptfinch
+# Issue and PR templates only change what a form looks like, so they merge themselves (no owner clears the rule above).
+/.github/ISSUE_TEMPLATE/
+/.github/PULL_REQUEST_TEMPLATE.md
 
 # Agent rules and legal text.
 CLAUDE.md  @cptfinch
@@ -16,10 +19,11 @@ DISCLAIMER  @cptfinch
 DISCLAIMER.md  @cptfinch
 LICENSE  @cptfinch
 LICENSE.md  @cptfinch
+LICENSE-MIT  @cptfinch
+LICENSE-APACHE  @cptfinch
 CODE_OF_CONDUCT  @cptfinch
 CODE_OF_CONDUCT.md  @cptfinch
 
-# Production site, architecture decisions, build scripts.
+# Production site and build scripts.
 /site/  @cptfinch
-/docs/adr/  @cptfinch
 build.rs  @cptfinch
