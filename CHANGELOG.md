@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A `release_hotkey` that names a key twice works.** `["LeftCtrl", "LeftCtrl", "Escape"]` passed `config check` but could never fire, because it waited for as many keys as the list has entries, so the keyboard could not take control back.
+- **A misspelt setting is no longer ignored in silence.** With `[clipbord] enabled = false` or `prt = 24801`, `config check` said OK and the daemon ran with the default. Loading a config now warns about every setting that does not exist and says where it is, and `config check --json` lists them under `unknown_settings`. The file still loads, so the exit code is unchanged.
 
 ## [0.5.0] - 2026-12-22
 

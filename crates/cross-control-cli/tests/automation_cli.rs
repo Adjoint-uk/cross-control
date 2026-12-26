@@ -149,6 +149,21 @@ fn config_check_gates_invalid_files() {
 }
 
 #[test]
+fn config_check_warns_about_settings_that_do_not_exist() {
+    let home = Home::new("typo");
+    let path = home.write(
+        "typo.toml",
+        "[identity]\nname = \"a\"\n\n[clipbord]\nenabled = false\n",
+    );
+    let (code, _, stderr) = home.run(&["config", "check", s(&path)]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("unknown setting `clipbord`"), "{stderr}");
+
+    let doc = home.json(&["config", "check", s(&path)], 0);
+    assert_eq!(doc["unknown_settings"], serde_json::json!(["clipbord"]));
+}
+
+#[test]
 fn explicit_missing_config_refuses_to_run() {
     let home = Home::new("missing");
     let (code, _, stderr) = home.run(&["identity", "--config", "/no/such/config.toml"]);

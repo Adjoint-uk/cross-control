@@ -234,6 +234,47 @@ impl Config {
     }
 }
 
+/// The settings in `content` that `config`, parsed from it, has no field for,
+/// such as `daemon.prt` or `screens[0].adress`. They have no effect, so they
+/// are usually typos.
+///
+/// Every field that is set is written back when `config` is serialized, so
+/// what does not come back was not read.
+#[must_use]
+pub fn unknown_settings(content: &str, config: &Config) -> Vec<String> {
+    let (Ok(given), Ok(read)) = (
+        content.parse::<toml::Table>(),
+        toml::Table::try_from(config),
+    ) else {
+        return Vec::new();
+    };
+    let mut unknown = Vec::new();
+    collect_unknown(&given, &read, "", &mut unknown);
+    unknown
+}
+
+fn collect_unknown(given: &toml::Table, read: &toml::Table, prefix: &str, out: &mut Vec<String>) {
+    use toml::Value;
+
+    for (key, value) in given {
+        let path = format!("{prefix}{key}");
+        match (value, read.get(key)) {
+            (_, None) => out.push(path),
+            (Value::Table(g), Some(Value::Table(r))) => {
+                collect_unknown(g, r, &format!("{path}."), out);
+            }
+            (Value::Array(g), Some(Value::Array(r))) => {
+                for (i, pair) in g.iter().zip(r).enumerate() {
+                    if let (Value::Table(g), Value::Table(r)) = pair {
+                        collect_unknown(g, r, &format!("{path}[{i}]."), out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// An adjacency edge between two screens in the full screen graph.
 ///
 /// Used by the server to know where to route the cursor when it leaves
@@ -531,6 +572,77 @@ mod tests {
         )));
         let encoded = cross_control_protocol::wire::encode_message(&msg).unwrap();
         assert!(encoded.len() <= cross_control_protocol::wire::MAX_MESSAGE_SIZE as usize);
+    }
+
+    #[test]
+    fn unknown_settings_are_named_with_their_place() {
+        let text = r#"
+            colour = "red"
+            [daemon]
+            prt = 5
+            [clipbord]
+            enabled = false
+            [[screens]]
+            name = "a"
+            position = "Left"
+            [[screens]]
+            name = "b"
+            position = "Right"
+            adress = "10.0.0.2"
+        "#;
+        let config: Config = toml::from_str(text).unwrap();
+        let mut unknown = unknown_settings(text, &config);
+        unknown.sort();
+        assert_eq!(
+            unknown,
+            ["clipbord", "colour", "daemon.prt", "screens[1].adress"]
+        );
+    }
+
+    #[test]
+    fn every_real_setting_is_known() {
+        let text = r#"
+            [daemon]
+            port = 24801
+            bind = "127.0.0.1"
+            discovery = false
+            log_level = "debug"
+            screen_width = 800
+            screen_height = 600
+            [identity]
+            name = "me"
+            cert = "/c.pem"
+            key = "/k.pem"
+            [input]
+            release_hotkey = ["F12"]
+            backend = "none"
+            [clipboard]
+            enabled = false
+            max_size = 10
+            [security]
+            trust_on_first_use = true
+            known_peers = "/known"
+            [[monitors]]
+            width = 800
+            height = 600
+            x = 0
+            y = 0
+            [[screens]]
+            name = "a"
+            position = "Left"
+            address = "10.0.0.1"
+            fingerprint = "SHA256:aa"
+            [[screen_adjacency]]
+            screen = "a"
+            neighbor = "b"
+            position = "Left"
+        "#;
+        let config: Config = toml::from_str(text).unwrap();
+        assert_eq!(unknown_settings(text, &config), Vec::<String>::new());
+
+        let example = include_str!("../../../examples/config.toml");
+        let config: Config = toml::from_str(example).unwrap();
+        assert_eq!(unknown_settings(example, &config), Vec::<String>::new());
     }
 
     #[test]
