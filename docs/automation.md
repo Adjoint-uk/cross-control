@@ -82,6 +82,10 @@ Validates a configuration file without starting anything. Exit code 4 if it
 is invalid or missing; suitable for Ansible's `template: validate:`
 (`cross-control config check %s`).
 
+A setting that does not exist, such as a misspelt name or section, has no
+effect. It gives a warning on stderr, also from `start`, and is listed under
+`unknown_settings` with `--json`. It does not change the exit code.
+
 ### `doctor`
 
 Checks that the machine is ready (input devices and permissions, uinput,
