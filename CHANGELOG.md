@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A `release_hotkey` that names a key twice works.** `["LeftCtrl", "LeftCtrl", "Escape"]` passed `config check` but could never fire, because it waited for as many keys as the list has entries, so the keyboard could not take control back.
+
 ## [0.5.0] - 2026-12-22
 
 ### Fixed
