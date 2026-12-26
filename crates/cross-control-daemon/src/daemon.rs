@@ -2244,7 +2244,7 @@ async fn perform_handshake_initiator(
 /// never held: `all` over nothing is true, which would drop control on every
 /// captured event.
 fn release_hotkey_held(hotkey: &[String], pressed: &[KeyCode]) -> bool {
-    if hotkey.is_empty() || hotkey.len() > pressed.len() {
+    if hotkey.is_empty() {
         return false;
     }
     hotkey
@@ -2270,6 +2270,13 @@ mod tests {
             &hotkey,
             &[KeyCode::Escape, KeyCode::LeftCtrl, KeyCode::KeyA]
         ));
+    }
+
+    #[test]
+    fn release_hotkey_naming_a_key_twice_still_works() {
+        let hotkey = ["F12".to_string(), "F12".to_string()];
+        assert!(release_hotkey_held(&hotkey, &[KeyCode::F12]));
+        assert!(!release_hotkey_held(&hotkey, &[KeyCode::F11]));
     }
 
     #[test]
