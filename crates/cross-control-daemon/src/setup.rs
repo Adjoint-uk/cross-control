@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 
 use cross_control_certgen::GeneratedCert;
 use cross_control_types::MachineId;
-use tracing::info;
+use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::config::Config;
+use crate::config::{unknown_settings, Config};
 use crate::error::DaemonError;
 
 /// Load configuration from the given path, or the default location.
@@ -35,6 +35,12 @@ pub fn load_config(path: Option<&str>) -> Result<Config, DaemonError> {
         config
             .validate()
             .map_err(|e| DaemonError::Config(format!("invalid config: {e}")))?;
+        for setting in unknown_settings(&content, &config) {
+            warn!(
+                path = %config_path.display(),
+                "unknown setting `{setting}` in the config has no effect; check its spelling and section"
+            );
+        }
         info!(path = %config_path.display(), "loaded config");
         Ok(config)
     } else {
