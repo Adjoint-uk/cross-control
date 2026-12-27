@@ -51,10 +51,11 @@ pub struct MdnsDiscovery {
     self_id: Option<MachineId>,
     /// SHA-256 cert fingerprint to advertise (lowercase hex).
     fingerprint: Option<String>,
-    /// Map of mDNS service fullname → resolved `MachineId`. Needed because
-    /// `ServiceEvent::ServiceRemoved` arrives without TXT records, so we
-    /// can't recover the id from the event itself.
-    resolved: Arc<Mutex<HashMap<String, MachineId>>>,
+    /// Map of mDNS service fullname → the peer as last resolved. Needed
+    /// because `ServiceEvent::ServiceRemoved` arrives without TXT records, so
+    /// we can't recover the id from the event itself, and to keep reporting
+    /// the same address for a peer that has several.
+    resolved: Arc<Mutex<HashMap<String, Peer>>>,
 }
 
 impl MdnsDiscovery {
@@ -136,7 +137,11 @@ impl Discovery for MdnsDiscovery {
             loop {
                 match receiver.recv_async().await {
                     Ok(ServiceEvent::ServiceResolved(info)) => {
-                        let Some(peer) = peer_from_info(&info) else {
+                        let known = resolved
+                            .lock()
+                            .ok()
+                            .and_then(|map| map.get(info.get_fullname()).map(|p| p.address));
+                        let Some(peer) = peer_from_info(&info, known) else {
                             debug!(fullname = %info.get_fullname(), "ignoring service without id TXT");
                             continue;
                         };
@@ -144,7 +149,7 @@ impl Discovery for MdnsDiscovery {
                             continue;
                         }
                         if let Ok(mut map) = resolved.lock() {
-                            map.insert(info.get_fullname().to_string(), peer.machine_id);
+                            map.insert(info.get_fullname().to_string(), peer.clone());
                         }
                         if tx.send(DiscoveryEvent::PeerFound(peer)).await.is_err() {
                             break;
@@ -154,7 +159,8 @@ impl Discovery for MdnsDiscovery {
                         let id = resolved
                             .lock()
                             .ok()
-                            .and_then(|mut map| map.remove(&fullname));
+                            .and_then(|mut map| map.remove(&fullname))
+                            .map(|peer| peer.machine_id);
                         if let Some(id) = id {
                             if Some(id) == self_id {
                                 continue;
@@ -215,7 +221,10 @@ fn txt_properties(
 }
 
 /// Extract a [`Peer`] from a resolved mDNS [`ServiceInfo`].
-fn peer_from_info(info: &ServiceInfo) -> Option<Peer> {
+///
+/// `known` is the address reported for it before. It is kept while the peer
+/// still has it: a peer with several addresses lists them in no fixed order.
+fn peer_from_info(info: &ServiceInfo, known: Option<SocketAddr>) -> Option<Peer> {
     let props = info.get_properties();
     let id_str = props.get_property_val_str(TXT_KEY_ID)?;
     let uuid = Uuid::from_str(id_str).ok()?;
@@ -227,12 +236,14 @@ fn peer_from_info(info: &ServiceInfo) -> Option<Peer> {
     let fingerprint = props.get_property_val_str(TXT_KEY_FP).map(str::to_string);
 
     let port = info.get_port();
+    let known = known.map(|known| known.ip());
+    // IPv4 first (a link-local IPv6 address is no use without its interface),
+    // then the known address.
     let addr = info
         .get_addresses()
         .iter()
-        .find(|a| a.is_ipv4())
-        .or_else(|| info.get_addresses().iter().next())
-        .copied()?;
+        .copied()
+        .max_by_key(|addr| (addr.is_ipv4(), known == Some(*addr)))?;
 
     Some(Peer {
         machine_id,
@@ -317,7 +328,7 @@ mod tests {
             "192.168.1.5",
             &[("id", &id_s), ("name", "laptop"), ("fp", "abcdef")],
         );
-        let peer = peer_from_info(&i).expect("peer");
+        let peer = peer_from_info(&i, None).expect("peer");
         assert_eq!(peer.machine_id, id);
         assert_eq!(peer.name, "laptop");
         assert_eq!(peer.fingerprint.as_deref(), Some("abcdef"));
@@ -326,21 +337,21 @@ mod tests {
 
     #[test]
     fn peer_requires_valid_id() {
-        assert!(peer_from_info(&info("192.168.1.5", &[("name", "x")])).is_none());
-        assert!(peer_from_info(&info("192.168.1.5", &[("id", "not-a-uuid")])).is_none());
+        assert!(peer_from_info(&info("192.168.1.5", &[("name", "x")]), None).is_none());
+        assert!(peer_from_info(&info("192.168.1.5", &[("id", "not-a-uuid")]), None).is_none());
     }
 
     #[test]
     fn peer_requires_address() {
         let id_s = MachineId::new().to_string();
-        assert!(peer_from_info(&info("", &[("id", &id_s)])).is_none());
+        assert!(peer_from_info(&info("", &[("id", &id_s)]), None).is_none());
     }
 
     #[test]
     fn peer_defaults_name_and_fingerprint() {
         let id_s = MachineId::new().to_string();
         let i = info("192.168.1.5", &[("id", &id_s)]);
-        let peer = peer_from_info(&i).expect("peer");
+        let peer = peer_from_info(&i, None).expect("peer");
         assert_eq!(peer.name, i.get_fullname());
         assert_eq!(peer.fingerprint, None);
     }
@@ -349,9 +360,30 @@ mod tests {
     fn peer_prefers_ipv4_over_ipv6() {
         let id_s = MachineId::new().to_string();
         let i = info("fe80::1,192.168.1.5", &[("id", &id_s)]);
-        let peer = peer_from_info(&i).expect("peer");
+        let peer = peer_from_info(&i, None).expect("peer");
         assert!(peer.address.ip().is_ipv4());
         assert_eq!(peer.address.port(), 24800);
+    }
+
+    #[test]
+    fn peer_keeps_its_known_address_while_it_has_it() {
+        let id_s = MachineId::new().to_string();
+        let several = info(
+            "fe80::1,10.0.0.1,172.17.0.1,192.168.1.5,192.168.1.6",
+            &[("id", &id_s)],
+        );
+        for ip in ["10.0.0.1", "172.17.0.1", "192.168.1.5", "192.168.1.6"] {
+            let known: SocketAddr = format!("{ip}:24800").parse().unwrap();
+            let peer = peer_from_info(&several, Some(known)).expect("peer");
+            assert_eq!(peer.address, known);
+        }
+        // An IPv6 address gives way once an IPv4 one is known, and an address
+        // the peer no longer has is not kept.
+        for gone in ["[fe80::1]:24800", "192.168.7.7:24800"] {
+            let i = info("fe80::1,192.168.1.5", &[("id", &id_s)]);
+            let peer = peer_from_info(&i, Some(gone.parse().unwrap())).expect("peer");
+            assert_eq!(peer.address, "192.168.1.5:24800".parse().unwrap());
+        }
     }
 
     #[test]

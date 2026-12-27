@@ -21,7 +21,7 @@ pub use error::DiscoveryError;
 pub use mdns::MdnsDiscovery;
 
 /// A discovered peer on the network.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Peer {
     /// Machine identifier.
     pub machine_id: MachineId,
@@ -59,7 +59,7 @@ pub trait Discovery: Send + 'static {
 /// Events from the discovery subsystem.
 #[derive(Debug, Clone)]
 pub enum DiscoveryEvent {
-    /// A new peer was found.
+    /// A new peer was found, or a known one changed (its address, say).
     PeerFound(Peer),
     /// A previously known peer disappeared.
     PeerLost(MachineId),

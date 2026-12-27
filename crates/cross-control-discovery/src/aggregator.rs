@@ -21,8 +21,10 @@ use crate::{Discovery, DiscoveryError, DiscoveryEvent, Peer};
 ///
 /// `browse` returns a single receiver fed by every backend. The aggregator
 /// dedupes by `MachineId`: a `PeerFound` is forwarded the first time we see
-/// the id; subsequent finds (e.g. the same peer surfacing via both mDNS and
-/// static config) are silently dropped. `PeerLost` is only forwarded when
+/// the id, and again when a backend that already reported the peer gives
+/// different details for it, such as a new address. Other finds (the same
+/// peer surfacing via both mDNS and static config, or a repeated
+/// announcement) are silently dropped. `PeerLost` is only forwarded when
 /// the *last* backend reporting that id drops it.
 pub struct DiscoveryAggregator {
     backends: Vec<Box<dyn Discovery>>,
@@ -94,26 +96,28 @@ impl Discovery for DiscoveryAggregator {
 
     async fn browse(&mut self) -> Result<mpsc::Receiver<DiscoveryEvent>, DiscoveryError> {
         let (out_tx, out_rx) = mpsc::channel::<DiscoveryEvent>(128);
-        // refcount_per_id: how many backends currently report this peer.
-        // Used to suppress duplicate PeerFound and to defer PeerLost until
-        // every backend has dropped the peer.
-        let refcount: Arc<Mutex<HashMap<MachineId, usize>>> = Arc::new(Mutex::new(HashMap::new()));
+        // What each backend (by index) currently reports for each peer. Used
+        // to suppress duplicate PeerFound and to defer PeerLost until every
+        // backend has dropped the peer. mDNS reports a peer again whenever one
+        // of its records changes, so finds can't simply be counted.
+        let reports: Arc<Mutex<HashMap<MachineId, HashMap<usize, Peer>>>> = Arc::default();
 
-        for backend in &mut self.backends {
+        for (index, backend) in self.backends.iter_mut().enumerate() {
             let mut backend_rx = backend.browse().await?;
             let out_tx = out_tx.clone();
-            let refcount = Arc::clone(&refcount);
+            let reports = Arc::clone(&reports);
             tokio::spawn(async move {
                 while let Some(event) = backend_rx.recv().await {
                     match event {
                         DiscoveryEvent::PeerFound(peer) => {
-                            let is_first = {
-                                let Ok(mut map) = refcount.lock() else { break };
-                                let entry = map.entry(peer.machine_id).or_insert(0);
-                                *entry += 1;
-                                *entry == 1
+                            let is_news = {
+                                let Ok(mut map) = reports.lock() else { break };
+                                let by_backend = map.entry(peer.machine_id).or_default();
+                                let is_first = by_backend.is_empty();
+                                let before = by_backend.insert(index, peer.clone());
+                                is_first || before.is_some_and(|before| before != peer)
                             };
-                            if is_first {
+                            if is_news {
                                 if out_tx.send(DiscoveryEvent::PeerFound(peer)).await.is_err() {
                                     break;
                                 }
@@ -123,18 +127,14 @@ impl Discovery for DiscoveryAggregator {
                         }
                         DiscoveryEvent::PeerLost(id) => {
                             let was_last = {
-                                let Ok(mut map) = refcount.lock() else { break };
-                                if let Some(count) = map.get_mut(&id) {
-                                    *count = count.saturating_sub(1);
-                                    if *count == 0 {
-                                        map.remove(&id);
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                } else {
-                                    false
+                                let Ok(mut map) = reports.lock() else { break };
+                                let dropped = map.get_mut(&id).is_some_and(|by_backend| {
+                                    by_backend.remove(&index).is_some() && by_backend.is_empty()
+                                });
+                                if dropped {
+                                    map.remove(&id);
                                 }
+                                dropped
                             };
                             if was_last && out_tx.send(DiscoveryEvent::PeerLost(id)).await.is_err()
                             {
@@ -492,6 +492,39 @@ mod tests {
         match next_event(&mut rx).await {
             DiscoveryEvent::PeerFound(f) => assert_eq!(f.machine_id, id),
             other @ DiscoveryEvent::PeerLost(_) => panic!("expected PeerFound, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn new_address_from_the_same_backend_is_forwarded() {
+        let (tx_a, _tx_b, mut rx) = two_backends().await;
+        let p = peer("p", 1);
+        let id = p.machine_id;
+
+        send(&tx_a, DiscoveryEvent::PeerFound(p.clone())).await;
+        assert!(matches!(
+            next_event(&mut rx).await,
+            DiscoveryEvent::PeerFound(_)
+        ));
+        // Announced again, unchanged: nothing new.
+        send(&tx_a, DiscoveryEvent::PeerFound(p.clone())).await;
+        flush(&tx_a, &mut rx).await;
+        assert_empty(&mut rx);
+
+        // It moved.
+        let mut moved = p;
+        moved.address.set_port(2);
+        send(&tx_a, DiscoveryEvent::PeerFound(moved.clone())).await;
+        match next_event(&mut rx).await {
+            DiscoveryEvent::PeerFound(f) => assert_eq!(f, moved),
+            other @ DiscoveryEvent::PeerLost(_) => panic!("expected PeerFound, got {other:?}"),
+        }
+
+        // However often it was found, losing it once is enough.
+        send(&tx_a, DiscoveryEvent::PeerLost(id)).await;
+        match next_event(&mut rx).await {
+            DiscoveryEvent::PeerLost(l) => assert_eq!(l, id),
+            other @ DiscoveryEvent::PeerFound(_) => panic!("expected PeerLost, got {other:?}"),
         }
     }
 
