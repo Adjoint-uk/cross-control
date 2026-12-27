@@ -282,6 +282,10 @@ pub struct Daemon {
     /// outbound handshake to. Used to suppress duplicate dial attempts when
     /// a peer surfaces via more than one discovery backend.
     dialed_addrs: Arc<Mutex<HashSet<SocketAddr>>>,
+    /// Other addresses we reached a connected peer at. Their dial slots stay
+    /// claimed for as long as its session lasts: dialing one again would
+    /// replace the session.
+    other_addrs: HashMap<MachineId, HashSet<SocketAddr>>,
     /// Local clipboard backend, optional so headless or test daemons can
     /// skip it. When `Some`, the daemon syncs the clipboard on each control
     /// hand-off, and back when control returns.
@@ -418,6 +422,7 @@ impl Daemon {
             adjacency,
             local_fingerprint: None,
             dialed_addrs: Arc::new(Mutex::new(HashSet::new())),
+            other_addrs: HashMap::new(),
             clipboard: None,
             synced_text: None,
             clipboard_seen: None,
@@ -894,7 +899,10 @@ impl Daemon {
             return;
         }
 
+        let remote_addr = session.connection.remote_address();
+        let mut other_addrs = HashSet::new();
         if let Some(existing) = self.sessions.get(&peer_id) {
+            let existing_addr = existing.connection.remote_address();
             // A machine id is only as good as the certificate behind it: an
             // authorized peer must not take over another peer's session.
             if existing.fingerprint != session.fingerprint {
@@ -904,6 +912,7 @@ impl Daemon {
                     "a different certificate claims an existing peer's machine id; dropping it"
                 );
                 session.connection.close_with_reason("machine id in use");
+                self.keep_dial_slot(peer_id, remote_addr);
                 return;
             }
             // Two connections to the same peer, usually because both sides
@@ -917,21 +926,45 @@ impl Daemon {
             if !keep_new {
                 debug!(peer = %peer_name, "duplicate connection; keeping the existing one");
                 session.connection.close_with_reason("duplicate connection");
+                self.keep_dial_slot(peer_id, remote_addr);
                 return;
             }
             debug!(peer = %peer_name, "duplicate connection; replacing the existing one");
             let old = existing.connection.clone();
+            other_addrs = self.other_addrs.remove(&peer_id).unwrap_or_default();
+            if existing.initiated_by == self.machine_id {
+                other_addrs.insert(existing_addr);
+            }
+            other_addrs.remove(&remote_addr);
             self.handle_peer_disconnected(peer_id).await;
             old.close_with_reason("superseded by a newer connection");
         }
 
-        let remote_addr = session.connection.remote_address();
         // Reserve the address so subsequent discovery events for this peer
         // don't trigger a redundant outbound dial. Released on disconnect.
         let _ = claim_dial(&self.dialed_addrs, remote_addr);
+        for addr in &other_addrs {
+            let _ = claim_dial(&self.dialed_addrs, *addr);
+        }
+        if !other_addrs.is_empty() {
+            self.other_addrs.insert(peer_id, other_addrs);
+        }
         self.sessions.insert(peer_id, session);
         self.spawn_control_reader(peer_id);
         info!(peer = %peer_name, id = %peer_id, "session established");
+    }
+
+    /// Keep the dial slot of a connection dropped in favour of the session
+    /// with `peer_id` until that session ends, then allow dialing it again.
+    fn keep_dial_slot(&mut self, peer_id: MachineId, addr: SocketAddr) {
+        let is_session_addr = self
+            .sessions
+            .get(&peer_id)
+            .is_some_and(|s| s.connection.remote_address() == addr);
+        // An inbound connection holds no slot.
+        if !is_session_addr && is_dial_claimed(&self.dialed_addrs, addr) {
+            self.other_addrs.entry(peer_id).or_default().insert(addr);
+        }
     }
 
     fn spawn_control_reader(&mut self, peer_id: MachineId) {
@@ -1827,6 +1860,9 @@ impl Daemon {
             // Release the dial slot so this peer can be re-dialed when
             // discovery surfaces it again.
             release_dial(&self.dialed_addrs, session.connection.remote_address());
+            for addr in self.other_addrs.remove(&machine_id).unwrap_or_default() {
+                release_dial(&self.dialed_addrs, addr);
+            }
             for (_, virtual_id) in session.device_map.drain() {
                 self.injected_held.remove(&virtual_id);
                 let _ = self.emulation.destroy_device(virtual_id).await;
