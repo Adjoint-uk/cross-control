@@ -2076,6 +2076,9 @@ struct RedialEntry {
     /// Configured in the config file: kept for the daemon's lifetime.
     /// Otherwise found by discovery, and dropped when discovery loses it.
     configured: bool,
+    /// Where discovery now says the peer is, while a connection to its old
+    /// address may still be up: dialing the new one would replace it.
+    moved: Option<Peer>,
     next_attempt: Instant,
     delay: Duration,
     attempt: Option<tokio::task::JoinHandle<bool>>,
@@ -2086,9 +2089,20 @@ impl RedialEntry {
         Self {
             peer,
             configured,
+            moved: None,
             next_attempt: now,
             delay: REDIAL_MIN,
             attempt: None,
+        }
+    }
+
+    /// Switch to the address the peer moved to, if any, and dial it right
+    /// away. Call once nothing holds the old address.
+    fn follow_move(&mut self, now: Instant) {
+        if let Some(peer) = self.moved.take() {
+            self.peer = peer;
+            self.next_attempt = now;
+            self.delay = REDIAL_MIN;
         }
     }
 }
@@ -2109,12 +2123,12 @@ impl RedialSet {
                     .iter_mut()
                     .find(|e| !e.configured && e.peer.machine_id == peer.machine_id)
                 {
-                    if entry.peer.address != peer.address {
-                        // It moved: dial the new address right away.
-                        entry.next_attempt = now;
-                        entry.delay = REDIAL_MIN;
+                    if entry.peer.address == peer.address {
+                        entry.peer = peer;
+                        entry.moved = None;
+                    } else {
+                        entry.moved = Some(peer);
                     }
-                    entry.peer = peer;
                 } else if !self.entries.iter().any(|e| e.peer.address == peer.address) {
                     self.entries.push(RedialEntry::new(peer, false, now));
                 }
@@ -2170,6 +2184,7 @@ fn spawn_redialer(
                     entry.next_attempt = now + REDIAL_MIN;
                     continue;
                 }
+                entry.follow_move(now);
                 if now < entry.next_attempt || !claim_dial(&dialed, entry.peer.address) {
                     continue;
                 }
@@ -2374,14 +2389,23 @@ mod tests {
         set.apply(RedialUpdate::Found(discovered(MachineId::new(), 4000)), now);
         assert_eq!(set.entries.len(), 2);
 
-        // It moved: the entry follows it and dials the new address now.
+        // It moved: the entry keeps the old address until told that nothing
+        // uses it, then follows and dials the new one now.
         let later = now + Duration::from_secs(30);
         set.entries[1].next_attempt = later + REDIAL_MAX;
         set.entries[1].delay = REDIAL_MAX;
         set.apply(RedialUpdate::Found(discovered(id, 5001)), later);
+        assert_eq!(set.entries[1].peer.address.port(), 5000);
+        set.entries[1].follow_move(later);
         assert_eq!(set.entries[1].peer.address.port(), 5001);
         assert_eq!(set.entries[1].next_attempt, later);
         assert_eq!(set.entries[1].delay, REDIAL_MIN);
+
+        // It moved away and came back: nothing to follow.
+        set.apply(RedialUpdate::Found(discovered(id, 5002)), later);
+        set.apply(RedialUpdate::Found(discovered(id, 5001)), later);
+        set.entries[1].follow_move(later);
+        assert_eq!(set.entries[1].peer.address.port(), 5001);
 
         // Lost: discovered peers go, configured ones stay.
         set.apply(RedialUpdate::Lost(id), later);
