@@ -75,6 +75,9 @@ struct PairOpts {
     b_dials_a: bool,
     /// A reaches B through a [`Relay`] the test can cut.
     via_relay: bool,
+    /// A knows two addresses for B: its own and that of a [`Relay`], as for a
+    /// machine on both Wi-Fi and a cable.
+    two_addresses: bool,
 }
 
 impl Default for PairOpts {
@@ -83,6 +86,7 @@ impl Default for PairOpts {
             b_trust: BTrust::PinsA,
             b_dials_a: false,
             via_relay: false,
+            two_addresses: false,
         }
     }
 }
@@ -201,15 +205,31 @@ async fn setup_pair_opts(opts: PairOpts) -> TestPair {
     let addr_a = transport_a.local_addr().unwrap();
     let addr_b = transport_b.local_addr().unwrap();
     let known_peers_b = scratch_known_peers();
-    let relay = if opts.via_relay {
+    let relay = if opts.via_relay || opts.two_addresses {
         Some(Relay::start(addr_b).await)
     } else {
         None
     };
-    let addr_b_for_a = relay.as_ref().map_or(addr_b, |r| r.addr);
+    let relay_addr = relay.as_ref().map(|r| r.addr);
+    let addr_b_for_a = relay_addr.filter(|_| opts.via_relay).unwrap_or(addr_b);
 
     let machine_id_a = MachineId::new();
     let machine_id_b = MachineId::new();
+
+    let mut screens_a = vec![ScreenConfig {
+        name: "machine-b".to_string(),
+        address: Some(addr_b_for_a.to_string()),
+        position: Position::Right,
+        fingerprint: Some(cert_b.fingerprint.clone()),
+    }];
+    if opts.two_addresses {
+        screens_a.push(ScreenConfig {
+            name: "machine-b-other-address".to_string(),
+            address: relay_addr.map(|a| a.to_string()),
+            position: Position::Left,
+            fingerprint: None,
+        });
+    }
 
     // Config for daemon A: knows about B at Position::Right
     let config_a = Config {
@@ -222,12 +242,7 @@ async fn setup_pair_opts(opts: PairOpts) -> TestPair {
             name: "machine-a".to_string(),
             ..IdentityConfig::default()
         },
-        screens: vec![ScreenConfig {
-            name: "machine-b".to_string(),
-            address: Some(addr_b_for_a.to_string()),
-            position: Position::Right,
-            fingerprint: Some(cert_b.fingerprint.clone()),
-        }],
+        screens: screens_a,
         security: SecurityConfig {
             trust_on_first_use: false,
             known_peers: Some(scratch_known_peers()),
@@ -1867,6 +1882,42 @@ async fn test_mutual_dial_settles_on_one_session_each() {
     assert_eq!(pair.status_a.borrow().session_count, 1);
     assert_eq!(pair.status_b.borrow().session_count, 1);
 
+    pair.shutdown().await;
+}
+
+/// A peer known at two addresses gets one session that stays up, rather than
+/// one per address taking turns to replace each other.
+#[tokio::test]
+async fn test_peer_with_two_addresses_keeps_one_session() {
+    let mut pair = setup_pair_opts(PairOpts {
+        two_addresses: true,
+        ..PairOpts::default()
+    })
+    .await;
+    wait_for_status(&mut pair.status_a, Duration::from_secs(5), |s| {
+        s.session_count == 1
+    })
+    .await
+    .expect("handshake");
+    // Both addresses are dialed at once, and the one that loses is tried once
+    // more after a second; let that settle.
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+
+    // Over several redial intervals, control is never lost.
+    for _ in 0..5 {
+        pair.feed_a.send(mouse(500, 0)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    wait_for_status(&mut pair.status_a, Duration::from_secs(5), |s| {
+        s.controlling.is_some()
+    })
+    .await
+    .expect("A should control B");
+    let lost = wait_for_status(&mut pair.status_a, Duration::from_secs(4), |s| {
+        s.controlling.is_none()
+    })
+    .await;
+    assert!(lost.is_err(), "the session was replaced: {lost:?}");
     pair.shutdown().await;
 }
 

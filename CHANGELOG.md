@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A `release_hotkey` that names a key twice works.** `["LeftCtrl", "LeftCtrl", "Escape"]` passed `config check` but could never fire, because it waited for as many keys as the list has entries, so the keyboard could not take control back.
+- **A machine reachable at two addresses keeps one steady connection.** With a peer known at two addresses, such as one on both Wi-Fi and a cable, the daemon dialed the unused address every second and replaced the working connection, so control dropped back to this machine about once a second. It now leaves the other address alone until the connection ends, and then tries both again.
 - **A misspelt setting is no longer ignored in silence.** With `[clipbord] enabled = false` or `prt = 24801`, `config check` said OK and the daemon ran with the default. Loading a config now warns about every setting that does not exist and says where it is, and `config check --json` lists them under `unknown_settings`. The file still loads, so the exit code is unchanged.
 
 ## [0.5.0] - 2026-12-22
