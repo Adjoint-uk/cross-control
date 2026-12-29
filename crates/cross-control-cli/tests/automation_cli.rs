@@ -215,6 +215,39 @@ fn trust_add_and_remove_report_changes() {
     assert_eq!(code, 1, "an invalid fingerprint is an error");
 }
 
+/// A machine pinned in config.toml can still connect after `trust remove`, so
+/// the command must not say that it is no longer trusted.
+#[test]
+fn trust_remove_says_when_a_config_pin_still_trusts_the_machine() {
+    let home = Home::new("pinned");
+    let peer = cross_control_certgen::generate_certificate("peer").unwrap();
+    let fp = peer.fingerprint.as_str();
+    home.write(
+        "config/cross-control/config.toml",
+        &format!("[[screens]]\nname = \"laptop\"\nposition = \"Right\"\nfingerprint = \"{fp}\"\n"),
+    );
+    home.json(&["trust", "add", "laptop", fp], 0);
+
+    // First it is in known_peers too, then only pinned.
+    for listed in [true, false] {
+        let (code, stdout, stderr) = home.run(&["trust", "remove", "laptop"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(stdout.contains("Removed"), listed, "{stdout}");
+        assert!(stdout.contains("STILL TRUSTED"), "{stdout}");
+        assert!(!stdout.contains("No longer trusting"), "{stdout}");
+        let left = home.json(&["trust", "list"], 0);
+        assert_eq!(left["trusted"][0]["source"], "config");
+    }
+
+    // Without a pin the plain message is right.
+    home.json(&["trust", "add", "desktop", fp], 0);
+    let (_, stdout, _) = home.run(&["trust", "remove", "desktop"]);
+    assert!(
+        stdout.contains("No longer trusting \"desktop\""),
+        "{stdout}"
+    );
+}
+
 #[test]
 fn status_and_stop_report_not_running() {
     let home = Home::new("status");

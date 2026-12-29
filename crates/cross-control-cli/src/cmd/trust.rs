@@ -78,6 +78,13 @@ pub fn run(ctx: &Ctx, action: TrustAction) -> anyhow::Result<u8> {
                     "name": name,
                     "pinned_in_config": pinned,
                 }));
+            } else if changed && pinned {
+                // Its config pin alone is enough to connect.
+                println!(
+                    "Removed \"{name}\" from {}, but it is STILL TRUSTED:",
+                    store.known_peers_path().display()
+                );
+                println!("it is pinned in config.toml. Remove its `fingerprint` there, then restart the daemon.");
             } else if changed {
                 println!("No longer trusting \"{name}\".");
                 println!("Restart the daemon to drop an existing connection.");
@@ -87,7 +94,8 @@ pub fn run(ctx: &Ctx, action: TrustAction) -> anyhow::Result<u8> {
                     store.known_peers_path().display()
                 );
                 if pinned {
-                    println!("It is pinned in config.toml; remove its `fingerprint` there.");
+                    println!("It is STILL TRUSTED: it is pinned in config.toml. Remove its `fingerprint`");
+                    println!("there, then restart the daemon.");
                 }
             }
         }
