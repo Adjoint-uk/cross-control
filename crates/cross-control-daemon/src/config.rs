@@ -100,6 +100,47 @@ impl Config {
         Ok(())
     }
 
+    /// Adjacency edges must not be self-loops, and must not give one
+    /// screen two different neighbors on the same edge. Every entry also
+    /// sets the way back (A right of B puts B on A's left edge), and the
+    /// daemon keeps one neighbor per edge, so the ways back count too.
+    ///
+    /// Names in `[[screen_adjacency]]` need NOT appear in `[[screens]]`:
+    /// that block exists precisely to introduce screens more than one hop
+    /// away, which are not this machine's direct neighbors.
+    fn validate_adjacency_edges(&self) -> Result<(), String> {
+        let me = self.identity.name.as_str();
+        let mut neighbors: HashMap<_, &str> = HashMap::new();
+        for sc in &self.screens {
+            let edge = sc.position.local_edge();
+            neighbors.insert((me, edge), sc.name.as_str());
+            neighbors.insert((sc.name.as_str(), edge.opposite()), me);
+        }
+        for adj in &self.screen_adjacency {
+            let (screen, neighbor) = (adj.screen.as_str(), adj.neighbor.as_str());
+            if screen == neighbor {
+                return Err(format!(
+                    "[[screen_adjacency]] links screen \"{screen}\" to itself"
+                ));
+            }
+            let edge = adj.position.local_edge();
+            for (from, edge, to) in [
+                (screen, edge, neighbor),
+                (neighbor, edge.opposite(), screen),
+            ] {
+                if let Some(other) = neighbors.insert((from, edge), to) {
+                    if other != to {
+                        return Err(format!(
+                            "[[screen_adjacency]] gives screen \"{from}\" two neighbors on its {edge:?} edge: \
+                             \"{other}\" and \"{to}\" (each entry also sets the way back)"
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Validate the screen layout before the daemon builds its adjacency map.
     ///
     /// The daemon derives cursor routing from `[[screens]]` and
@@ -171,28 +212,7 @@ impl Config {
             }
         }
 
-        // Adjacency edges must not be self-loops, and must not give one
-        // screen two different neighbors on the same edge.
-        //
-        // Names in `[[screen_adjacency]]` need NOT appear in `[[screens]]`:
-        // that block exists precisely to introduce screens more than one hop
-        // away, which are not this machine's direct neighbors.
-        let mut adjacency_edges = HashSet::new();
-        for adj in &self.screen_adjacency {
-            if adj.screen == adj.neighbor {
-                return Err(format!(
-                    "[[screen_adjacency]] links screen \"{}\" to itself",
-                    adj.screen
-                ));
-            }
-            let edge = adj.position.local_edge();
-            if !adjacency_edges.insert((adj.screen.as_str(), edge)) {
-                return Err(format!(
-                    "[[screen_adjacency]] gives screen \"{}\" two neighbors on its {edge:?} edge",
-                    adj.screen
-                ));
-            }
-        }
+        self.validate_adjacency_edges()?;
 
         // Every screen named in the adjacency graph must connect back to this
         // machine through some chain of edges — otherwise the block is dead
@@ -999,5 +1019,61 @@ position = "Right"
         ];
         let err = config.validate().unwrap_err();
         assert!(err.contains("two neighbors on its Right edge"), "{err}");
+    }
+
+    fn link(screen: &str, neighbor: &str, position: Position) -> ScreenAdjacency {
+        ScreenAdjacency {
+            screen: screen.to_string(),
+            neighbor: neighbor.to_string(),
+            position,
+        }
+    }
+
+    #[test]
+    fn adjacency_that_overwrites_a_way_back_rejected() {
+        let mut config = Config::default();
+        config.identity.name = "center".to_string();
+        config.screens = vec![screen("right", Position::Right)];
+
+        // "right" is right of "center", so its Left edge leads back here.
+        config.screen_adjacency = vec![link("right", "far", Position::Left)];
+        let err = config.validate().unwrap_err();
+        assert!(
+            err.contains("\"right\" two neighbors on its Left edge: \"center\" and \"far\""),
+            "{err}"
+        );
+
+        // The same clash through the way back of the second entry.
+        config.screen_adjacency = vec![
+            link("right", "far", Position::Right),
+            link("other", "far", Position::Right),
+        ];
+        let err = config.validate().unwrap_err();
+        assert!(
+            err.contains("\"far\" two neighbors on its Left edge"),
+            "{err}"
+        );
+
+        // It must not replace this machine's own neighbor either.
+        config.screen_adjacency = vec![link("center", "far", Position::Right)];
+        let err = config.validate().unwrap_err();
+        assert!(
+            err.contains("\"center\" two neighbors on its Right edge"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn adjacency_that_repeats_a_known_edge_passes() {
+        // Writing out both directions is redundant, not a conflict.
+        let mut config = Config::default();
+        config.identity.name = "center".to_string();
+        config.screens = vec![screen("right", Position::Right)];
+        config.screen_adjacency = vec![
+            link("right", "center", Position::Left),
+            link("right", "far", Position::Right),
+            link("far", "right", Position::Left),
+        ];
+        assert!(config.validate().is_ok(), "{:?}", config.validate());
     }
 }
