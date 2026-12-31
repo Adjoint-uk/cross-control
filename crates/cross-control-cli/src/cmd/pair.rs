@@ -1,7 +1,8 @@
 //! `pair`: interactive first contact with another machine.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
+use cross_control_daemon::config::parse_address;
 use cross_control_daemon::session::PeerSession;
 use cross_control_daemon::setup;
 use cross_control_daemon::trust::{add_known_peer, shell_quote, validate_name};
@@ -23,6 +24,15 @@ fn confirm(prompt: &str) -> anyhow::Result<bool> {
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;
     Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "YES" | "Yes"))
+}
+
+/// Where to listen to reach `peer`: any port, on the same IP version.
+fn any_port_for(peer: SocketAddr) -> SocketAddr {
+    if peer.is_ipv6() {
+        (Ipv6Addr::UNSPECIFIED, 0).into()
+    } else {
+        (Ipv4Addr::UNSPECIFIED, 0).into()
+    }
 }
 
 /// Print the `[[screens]]` entry that places the new peer in the layout.
@@ -54,13 +64,12 @@ pub async fn run(ctx: &Ctx, address: &str, name: Option<String>, yes: bool) -> a
     };
 
     // Accept "host" or "host:port"; default to the standard port.
-    let addr: SocketAddr = address
-        .parse()
-        .or_else(|_| format!("{address}:24800").parse())
-        .map_err(|e| anyhow::anyhow!("invalid address '{address}': {e}"))?;
+    let addr = parse_address(address, 24800).ok_or_else(|| {
+        anyhow::anyhow!("invalid address '{address}': expected an IP address or ip:port")
+    })?;
 
     // Bind an ephemeral endpoint just for this pairing exchange.
-    let bind: SocketAddr = "0.0.0.0:0".parse()?;
+    let bind = any_port_for(addr);
     let transport = cross_control_protocol::QuicTransport::bind(bind, &cert_pem, &key_pem)?;
 
     say(&format!("Connecting to {addr} …"));

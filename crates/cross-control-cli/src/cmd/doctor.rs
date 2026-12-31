@@ -419,8 +419,17 @@ fn native_input_checks() -> Vec<Check> {
 }
 
 fn port_check(config: &Config) -> Check {
-    let addr = format!("{}:{}", config.daemon.bind, config.daemon.port);
-    match UdpSocket::bind(&addr) {
+    let Some(addr) = config.daemon.bind_addr() else {
+        return Check::fail(
+            "port",
+            format!(
+                "daemon.bind \"{}\" is not an IP address",
+                config.daemon.bind
+            ),
+            "set [daemon] bind to an address such as 0.0.0.0",
+        );
+    };
+    match UdpSocket::bind(addr) {
         Ok(_) => Check::ok("port", format!("UDP {addr} is free")),
         Err(_) if daemon_running() => Check::ok(
             "port",

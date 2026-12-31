@@ -20,7 +20,7 @@ use cross_control_types::{
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 
-use crate::config::Config;
+use crate::config::{parse_address, Config};
 use crate::edge::{default_edge_source, EdgeSource};
 use crate::error::DaemonError;
 use crate::session::PeerSession;
@@ -559,11 +559,7 @@ impl Daemon {
             .screens
             .iter()
             .filter_map(|sc| {
-                let addr_str = sc.address.as_ref()?;
-                let addr: SocketAddr = addr_str
-                    .parse()
-                    .or_else(|_| format!("{addr_str}:{}", self.config.daemon.port).parse())
-                    .ok()?;
+                let addr = parse_address(sc.address.as_ref()?, self.config.daemon.port)?;
                 Some((sc.name.clone(), addr, sc.fingerprint.clone()))
             })
             .collect();

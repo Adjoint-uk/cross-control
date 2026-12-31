@@ -1,7 +1,5 @@
 //! `start`, `stop`, `status`.
 
-use std::net::SocketAddr;
-
 use std::time::Duration;
 
 use cross_control_daemon::config::InputBackend;
@@ -38,11 +36,12 @@ pub async fn start(ctx: &Ctx) -> anyhow::Result<u8> {
     setup::write_private_file(&pid_path, std::process::id().to_string().as_bytes())?;
     tracing::info!(pid_file = %pid_path.display(), "wrote PID file");
 
-    let bind_addr: SocketAddr = format!("{}:{}", config.daemon.bind, config.daemon.port)
-        .parse()
-        .map_err(|e| {
-            cross_control_daemon::DaemonError::Config(format!("invalid bind address: {e}"))
-        })?;
+    let bind_addr = config.daemon.bind_addr().ok_or_else(|| {
+        cross_control_daemon::DaemonError::Config(format!(
+            "invalid bind address \"{}\"",
+            config.daemon.bind
+        ))
+    })?;
     let transport = cross_control_protocol::QuicTransport::bind(bind_addr, &cert_pem, &key_pem)?;
 
     let (capture, emulation, local_devices) = input_backends(config.input.backend)?;

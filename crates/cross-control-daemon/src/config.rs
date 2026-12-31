@@ -1,7 +1,7 @@
 //! Daemon configuration loaded from TOML.
 
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use cross_control_types::event::KeyCode;
 use cross_control_types::screen::{DisplayLayout, Position, ScreenGeometry};
@@ -57,10 +57,7 @@ impl Config {
     /// Checks `[daemon]` settings that would otherwise fail only at startup.
     fn validate_daemon_settings(&self) -> Result<(), String> {
         let d = &self.daemon;
-        if format!("{}:{}", d.bind, d.port)
-            .parse::<SocketAddr>()
-            .is_err()
-        {
+        if d.bind_addr().is_none() {
             return Err(format!(
                 "daemon.bind \"{}\" is not an IP address; use an address such as 0.0.0.0 (hostnames are not supported)",
                 d.bind
@@ -82,18 +79,22 @@ impl Config {
     }
 
     /// Every `[[screens]]` address must be `ip:port` or a bare IP (the daemon
-    /// appends `daemon.port`); anything else is silently ignored at runtime.
+    /// uses `daemon.port`); anything else is silently ignored at runtime. An
+    /// IPv6 address can't be reached from a socket bound to an IPv4 one.
     fn validate_screen_addresses(&self) -> Result<(), String> {
         for sc in &self.screens {
             let Some(addr) = &sc.address else { continue };
-            let ok = addr.parse::<SocketAddr>().is_ok()
-                || format!("{addr}:{}", self.daemon.port)
-                    .parse::<SocketAddr>()
-                    .is_ok();
-            if !ok {
+            let Some(parsed) = parse_address(addr, self.daemon.port) else {
                 return Err(format!(
                     "screen \"{}\": address \"{addr}\" is not an IP address or ip:port (hostnames are not supported)",
                     sc.name
+                ));
+            };
+            if parsed.is_ipv6() && self.daemon.bind_addr().is_some_and(|b| b.is_ipv4()) {
+                return Err(format!(
+                    "screen \"{}\": address \"{addr}\" is IPv6, but daemon.bind \"{}\" is IPv4, so it can't be \
+                     reached; set bind = \"::\"",
+                    sc.name, self.daemon.bind
                 ));
             }
         }
@@ -254,6 +255,25 @@ impl Config {
     }
 }
 
+/// An IP address, IPv6 with or without brackets.
+fn parse_ip(text: &str) -> Option<IpAddr> {
+    let bare = text
+        .strip_prefix('[')
+        .and_then(|t| t.strip_suffix(']'))
+        .filter(|t| t.contains(':'))
+        .unwrap_or(text);
+    bare.parse().ok()
+}
+
+/// The socket address meant by `ip:port` or a bare IP, which gets
+/// `default_port`. `None` for anything else: hostnames are not resolved.
+#[must_use]
+pub fn parse_address(text: &str, default_port: u16) -> Option<SocketAddr> {
+    text.parse()
+        .ok()
+        .or_else(|| parse_ip(text).map(|ip| SocketAddr::new(ip, default_port)))
+}
+
 /// The settings in `content` that `config`, parsed from it, has no field for,
 /// such as `daemon.prt` or `screens[0].adress`. They have no effect, so they
 /// are usually typos.
@@ -324,6 +344,15 @@ pub struct DaemonConfig {
     pub screen_width: u32,
     #[serde(default = "default_screen_height")]
     pub screen_height: u32,
+}
+
+impl DaemonConfig {
+    /// The address the daemon listens on, or `None` if `bind` is not an IP
+    /// address (which [`Config::validate`] refuses).
+    #[must_use]
+    pub fn bind_addr(&self) -> Option<SocketAddr> {
+        parse_ip(&self.bind).map(|ip| SocketAddr::new(ip, self.port))
+    }
 }
 
 impl Default for DaemonConfig {
@@ -894,6 +923,45 @@ position = "Right"
         config.daemon.bind = "not-an-ip".to_string();
         let err = config.validate().unwrap_err();
         assert!(err.contains("daemon.bind"), "{err}");
+    }
+
+    #[test]
+    fn ipv6_works_with_and_without_brackets() {
+        for bind in ["::", "[::]"] {
+            let mut config = Config::default();
+            config.daemon.bind = bind.to_string();
+            assert!(config.validate().is_ok(), "{bind}");
+            assert_eq!(config.daemon.bind_addr().unwrap().to_string(), "[::]:24800");
+        }
+        for bad in ["[0.0.0.0]", "[::", "::]", "[]", "", "0.0.0.0:24800"] {
+            let mut config = Config::default();
+            config.daemon.bind = bad.to_string();
+            assert!(config.validate().is_err(), "{bad}");
+        }
+
+        for (text, addr) in [
+            ("fd00::2", "[fd00::2]:24800"),
+            ("[fd00::2]", "[fd00::2]:24800"),
+            ("[fd00::2]:5000", "[fd00::2]:5000"),
+            ("192.0.2.1", "192.0.2.1:24800"),
+            ("192.0.2.1:5000", "192.0.2.1:5000"),
+        ] {
+            assert_eq!(parse_address(text, 24800).unwrap().to_string(), addr);
+        }
+        assert_eq!(parse_address("laptop.local", 24800), None);
+    }
+
+    #[test]
+    fn ipv6_screen_needs_an_ipv6_bind() {
+        let config = |bind: &str| -> Config {
+            toml::from_str(&format!(
+                "[daemon]\nbind = \"{bind}\"\n[[screens]]\nname = \"laptop\"\nposition = \"Right\"\naddress = \"fd00::2\"\n"
+            ))
+            .unwrap()
+        };
+        let err = config("0.0.0.0").validate().unwrap_err();
+        assert!(err.contains("bind = \"::\""), "{err}");
+        assert!(config("::").validate().is_ok());
     }
 
     #[test]
