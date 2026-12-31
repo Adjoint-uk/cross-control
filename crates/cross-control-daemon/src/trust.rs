@@ -61,7 +61,8 @@ pub enum TrustError {
     NoCertificate,
 
     #[error(
-        "invalid peer name {0:?}: names must be 1-{MAX_NAME_LEN} bytes with no control characters"
+        "invalid peer name {0:?}: names must be 1-{MAX_NAME_LEN} bytes with no control characters \
+         and no space at either end"
     )]
     InvalidName(String),
 
@@ -290,7 +291,10 @@ fn write_entry(path: &Path, name: &str, fp: &str) -> Result<(), TrustError> {
     write_known_peers(path, &entries)
 }
 
-fn validate_name(name: &str) -> Result<(), TrustError> {
+/// Check that peers can be trusted under `name`: every peer refuses a machine
+/// whose name fails this. Check a name a peer announced before showing it, as
+/// it may hold control characters that rewrite what the terminal shows.
+pub fn validate_name(name: &str) -> Result<(), TrustError> {
     if name.is_empty()
         || name.len() > MAX_NAME_LEN
         || name.trim() != name

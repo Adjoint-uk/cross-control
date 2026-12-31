@@ -174,6 +174,9 @@ impl Config {
         if me.trim().is_empty() {
             return Err("identity.name is empty; set a name that identifies this machine".into());
         }
+        // Peers refuse a machine whose name breaks the rules for trusted
+        // names, and a screen with such a name can never match a peer.
+        crate::trust::validate_name(me).map_err(|e| format!("identity.name: {e}"))?;
 
         // Direct neighbors: names must be present, unique, and distinct from
         // this machine.
@@ -182,6 +185,7 @@ impl Config {
             if sc.name.trim().is_empty() {
                 return Err("a [[screens]] entry has an empty name".to_string());
             }
+            crate::trust::validate_name(&sc.name).map_err(|e| format!("[[screens]] name: {e}"))?;
             if sc.name == me {
                 return Err(format!(
                     "screen \"{}\" shares this machine's identity.name; remote screens need distinct names",
@@ -560,6 +564,34 @@ mod tests {
         }
         let mut cfg = Config::default();
         cfg.identity.name = "desk".to_string();
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_names_that_peers_refuse() {
+        let long = "x".repeat(crate::trust::MAX_NAME_LEN + 1);
+        for name in ["desk ", " desk", "de\nsk", long.as_str()] {
+            let mut cfg = Config::default();
+            cfg.identity.name = name.to_string();
+            let err = cfg.validate().unwrap_err();
+            assert!(err.starts_with("identity.name:"), "{err}");
+            assert!(!err.contains('\n'), "{err}");
+
+            let mut cfg = Config::default();
+            cfg.identity.name = "desk".to_string();
+            cfg.screens = vec![ScreenConfig {
+                name: name.to_string(),
+                address: None,
+                position: Position::Right,
+                fingerprint: None,
+            }];
+            let err = cfg.validate().unwrap_err();
+            assert!(err.starts_with("[[screens]] name:"), "{err}");
+        }
+        let mut cfg = Config::default();
+        cfg.identity.name = "x".repeat(crate::trust::MAX_NAME_LEN);
+        assert!(cfg.validate().is_ok());
+        cfg.identity.name = "Chaise longue \u{e9}".to_string();
         assert!(cfg.validate().is_ok());
     }
 
