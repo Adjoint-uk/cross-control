@@ -18,8 +18,16 @@ fn spawn_responder(
     cert: &GeneratedCert,
     trusts_us: bool,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    spawn_responder_on("127.0.0.1:0", cert, trusts_us)
+}
+
+fn spawn_responder_on(
+    bind: &str,
+    cert: &GeneratedCert,
+    trusts_us: bool,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let bind: SocketAddr = bind.parse().unwrap();
     let transport =
         cross_control_protocol::QuicTransport::bind(bind, &cert.cert_pem, &cert.key_pem).unwrap();
     let addr = transport.local_addr().unwrap();
@@ -177,5 +185,27 @@ async fn pair_with_untrusting_peer_needs_a_name() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(known_peers(&home).contains(&format!("{} peer-box", peer_cert.fingerprint)));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pair_reaches_an_ipv6_address() {
+    if std::net::UdpSocket::bind("[::1]:0").is_err() {
+        eprintln!("skipped: no IPv6 on this machine");
+        return;
+    }
+    let peer_cert = cross_control_certgen::generate_certificate("peer-box").unwrap();
+    let (addr, responder) = spawn_responder_on("[::1]:0", &peer_cert, true);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let home = scratch_dir("ipv6");
+    let output = run_pair(home.clone(), vec![addr.to_string(), "--yes".into()]).await;
+    let _ = responder.await;
+    assert!(
+        output.status.success(),
+        "pair failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(known_peers(&home).contains("peer-box"));
     let _ = std::fs::remove_dir_all(&home);
 }

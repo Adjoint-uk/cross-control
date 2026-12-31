@@ -395,6 +395,7 @@ the rule and why.
 - Check that the daemon is running on both machines: `cross-control status`
 - Check firewall allows UDP port 24800
 - `address` must be an IP address (with or without `:port`); host names such as `laptop.local` are not resolved
+- For IPv6, set `[daemon] bind = "::"` on both machines. Write a port as `[fd00::2]:24800`
 - Verify the IP addresses in config are correct and reachable: `ping 192.168.1.20`
 - Check that both machines are on the same network
 
