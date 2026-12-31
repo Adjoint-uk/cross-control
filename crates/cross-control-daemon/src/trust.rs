@@ -61,7 +61,8 @@ pub enum TrustError {
     NoCertificate,
 
     #[error(
-        "invalid peer name {0:?}: names must be 1-{MAX_NAME_LEN} bytes with no control characters"
+        "invalid peer name {0:?}: names must be 1-{MAX_NAME_LEN} bytes with no control characters \
+         and no space at either end"
     )]
     InvalidName(String),
 

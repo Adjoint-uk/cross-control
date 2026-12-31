@@ -175,6 +175,9 @@ impl Config {
         if me.trim().is_empty() {
             return Err("identity.name is empty; set a name that identifies this machine".into());
         }
+        // Peers refuse a machine whose name breaks the rules for trusted
+        // names, and a screen with such a name can never match a peer.
+        crate::trust::validate_name(me).map_err(|e| format!("identity.name: {e}"))?;
 
         // Direct neighbors: names must be present, unique, and distinct from
         // this machine.
@@ -183,6 +186,7 @@ impl Config {
             if sc.name.trim().is_empty() {
                 return Err("a [[screens]] entry has an empty name".to_string());
             }
+            crate::trust::validate_name(&sc.name).map_err(|e| format!("[[screens]] name: {e}"))?;
             if sc.name == me {
                 return Err(format!(
                     "screen \"{}\" shares this machine's identity.name; remote screens need distinct names",
@@ -535,7 +539,24 @@ fn default_name() -> String {
     hostname::get()
         .ok()
         .and_then(|h| h.into_string().ok())
+        .and_then(|h| name_from_hostname(&h))
         .unwrap_or_else(|| "cross-control".to_string())
+}
+
+/// A name peers can trust, from a hostname. One that is too long, such as
+/// `<long id>.local`, loses its domain, then its end.
+fn name_from_hostname(hostname: &str) -> Option<String> {
+    let max = crate::trust::MAX_NAME_LEN;
+    let mut name = hostname.trim();
+    if name.len() > max {
+        name = name.split('.').next().unwrap_or_default();
+        let end = (0..=name.len().min(max))
+            .rev()
+            .find(|&i| name.is_char_boundary(i))?;
+        name = name[..end].trim_end();
+    }
+    crate::trust::validate_name(name).ok()?;
+    Some(name.to_string())
 }
 
 /// The release hotkey must be non-empty and name only real keys, or the user
@@ -590,6 +611,53 @@ mod tests {
         let mut cfg = Config::default();
         cfg.identity.name = "desk".to_string();
         assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_names_that_peers_refuse() {
+        let long = "x".repeat(crate::trust::MAX_NAME_LEN + 1);
+        for name in ["desk ", " desk", "de\nsk", long.as_str()] {
+            let mut cfg = Config::default();
+            cfg.identity.name = name.to_string();
+            let err = cfg.validate().unwrap_err();
+            assert!(err.starts_with("identity.name:"), "{err}");
+            assert!(!err.contains('\n'), "{err}");
+
+            let mut cfg = Config::default();
+            cfg.identity.name = "desk".to_string();
+            cfg.screens = vec![ScreenConfig {
+                name: name.to_string(),
+                address: None,
+                position: Position::Right,
+                fingerprint: None,
+            }];
+            let err = cfg.validate().unwrap_err();
+            assert!(err.starts_with("[[screens]] name:"), "{err}");
+        }
+        let mut cfg = Config::default();
+        cfg.identity.name = "x".repeat(crate::trust::MAX_NAME_LEN);
+        assert!(cfg.validate().is_ok());
+        cfg.identity.name = "Chaise longue \u{e9}".to_string();
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn default_name_is_one_that_peers_accept() {
+        let id = "sat12-dp147-976fcf19-d5bf-46c7-bb89-98a7f4c52178-0EBFE5B97404";
+        assert_eq!(
+            name_from_hostname(&format!("{id}.local")).as_deref(),
+            Some(id)
+        );
+        assert_eq!(
+            name_from_hostname("desk.example.org").as_deref(),
+            Some("desk.example.org")
+        );
+        assert_eq!(name_from_hostname(&"x".repeat(80)), Some("x".repeat(64)));
+        assert_eq!(
+            name_from_hostname(&"\u{e9}".repeat(40)),
+            Some("\u{e9}".repeat(32))
+        );
+        assert_eq!(name_from_hostname(""), None);
     }
 
     #[test]
