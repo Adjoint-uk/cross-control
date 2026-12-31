@@ -5,7 +5,8 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use cross_control_daemon::config::parse_address;
 use cross_control_daemon::session::PeerSession;
 use cross_control_daemon::setup;
-use cross_control_daemon::trust::{add_known_peer, shell_quote};
+use cross_control_daemon::trust::{add_known_peer, shell_quote, validate_name};
+use cross_control_daemon::DaemonError;
 use serde_json::json;
 
 use crate::exit;
@@ -32,6 +33,17 @@ fn any_port_for(peer: SocketAddr) -> SocketAddr {
     } else {
         (Ipv4Addr::UNSPECIFIED, 0).into()
     }
+}
+
+/// Print the `[[screens]]` entry that places the new peer in the layout.
+fn print_screen_block(config_file: &std::path::Path, peer_name: String, addr: SocketAddr) {
+    println!("Then place it in your layout in {}:", config_file.display());
+    println!();
+    println!("  [[screens]]");
+    // Quoted by the TOML writer: a name may hold quotes or backslashes.
+    println!("  name = {}", toml::Value::String(peer_name));
+    println!("  address = \"{addr}\"");
+    println!("  position = \"Right\"   # Left / Right / Above / Below");
 }
 
 /// Connect to a peer, learn its name and TLS fingerprint, confirm it with
@@ -75,12 +87,15 @@ pub async fn run(ctx: &Ctx, address: &str, name: Option<String>, yes: bool) -> a
     // refuses before saying who it is; then the user must supply the name.
     let (control_tx, control_rx) = conn.open_control_stream().await?;
     let mut session = PeerSession::new(conn, control_tx, control_rx);
+    // The peer chooses its name, so check it before anything prints it.
     let announced = match session
-        .handshake_initiator(machine_id, &our_name, &our_layout, |_| Ok(()))
+        .handshake_initiator(machine_id, &our_name, &our_layout, |name| {
+            Ok(validate_name(name)?)
+        })
         .await
     {
         Ok(()) => Some(session.name.clone()),
-        Err(e) if e.mismatched_version().is_some() => {
+        Err(e) if e.mismatched_version().is_some() || matches!(e, DaemonError::Untrusted(_)) => {
             let _ = session.disconnect();
             return Err(
                 anyhow::Error::new(e).context(format!("cannot pair with the machine at {addr}"))
@@ -140,14 +155,6 @@ pub async fn run(ctx: &Ctx, address: &str, name: Option<String>, yes: bool) -> a
     println!();
     println!("  {trust_us}");
     println!();
-    println!(
-        "Then place it in your layout in {}:",
-        ctx.config_file().display()
-    );
-    println!();
-    println!("  [[screens]]");
-    println!("  name = \"{peer_name}\"");
-    println!("  address = \"{addr}\"");
-    println!("  position = \"Right\"   # Left / Right / Above / Below");
+    print_screen_block(&ctx.config_file(), peer_name, addr);
     Ok(exit::OK)
 }

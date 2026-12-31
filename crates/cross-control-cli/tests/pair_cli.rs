@@ -18,12 +18,21 @@ fn spawn_responder(
     cert: &GeneratedCert,
     trusts_us: bool,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
-    spawn_responder_on("127.0.0.1:0", cert, trusts_us)
+    spawn_responder_on("127.0.0.1:0", cert, "peer-box", trusts_us)
+}
+
+fn spawn_named_responder(
+    cert: &GeneratedCert,
+    name: &'static str,
+    trusts_us: bool,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    spawn_responder_on("127.0.0.1:0", cert, name, trusts_us)
 }
 
 fn spawn_responder_on(
     bind: &str,
     cert: &GeneratedCert,
+    name: &'static str,
     trusts_us: bool,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -38,7 +47,7 @@ fn spawn_responder_on(
                 let result = session
                     .handshake_responder(
                         MachineId::new(),
-                        "peer-box",
+                        name,
                         &DisplayLayout::single(1920, 1080),
                         |_| {
                             if trusts_us {
@@ -195,7 +204,7 @@ async fn pair_reaches_an_ipv6_address() {
         return;
     }
     let peer_cert = cross_control_certgen::generate_certificate("peer-box").unwrap();
-    let (addr, responder) = spawn_responder_on("[::1]:0", &peer_cert, true);
+    let (addr, responder) = spawn_responder_on("[::1]:0", &peer_cert, "peer-box", true);
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     let home = scratch_dir("ipv6");
@@ -207,5 +216,47 @@ async fn pair_reaches_an_ipv6_address() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(known_peers(&home).contains("peer-box"));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A machine that is not trusted yet picks the name `pair` shows next to its
+/// fingerprint: it must not be able to rewrite what the terminal shows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pair_refuses_a_name_with_control_characters() {
+    let peer_cert = cross_control_certgen::generate_certificate("peer-box").unwrap();
+    let name = "desk\u{1b}[2K\n  Fingerprint: SHA256:00";
+    let (addr, responder) = spawn_named_responder(&peer_cert, name, true);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let home = scratch_dir("ctrl");
+    let output = run_pair(home.clone(), vec![addr.to_string(), "--yes".into()]).await;
+    let _ = responder.await;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("invalid peer name"), "{stderr}");
+    assert!(!stdout.contains("Fingerprint"), "{stdout}");
+    assert!(!format!("{stdout}{stderr}").contains("[2K\n"));
+    assert_eq!(known_peers(&home), "");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pair_prints_a_config_block_that_parses() {
+    let peer_cert = cross_control_certgen::generate_certificate("peer-box").unwrap();
+    let name = r#"Sam's 24" \ desk"#;
+    let (addr, responder) = spawn_named_responder(&peer_cert, name, true);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let home = scratch_dir("quote");
+    let output = run_pair(home.clone(), vec![addr.to_string(), "--yes".into()]).await;
+    let _ = responder.await;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    let block = &stdout[stdout.find("[[screens]]").expect("no config block")..];
+    let parsed: toml::Table = block.parse().unwrap_or_else(|e| panic!("{e}\n{block}"));
+    assert_eq!(parsed["screens"][0]["name"].as_str(), Some(name));
     let _ = std::fs::remove_dir_all(&home);
 }
